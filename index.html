@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   ============================================================
-  홈실 (HomeSeal) — 입주·퇴거 사진 봉인 (단일 파일 미니앱 · v2.8)
+  홈실 (HomeSeal) — 입주·퇴거 사진 봉인 (단일 파일 미니앱 · v2.9)
   ============================================================
   [구조]
     1) style 블록  : 디자인 토큰(:root) + 공통 컴포넌트 (라이트/다크 자동)
@@ -43,6 +43,12 @@
   [v2.8]
     - 모바일(≤520px) 헤더 2행 고정: 1행 아이콘+브랜드/부제목, 2행 언어·통화 토글 좌우 정렬 — KO↔EN 전환에도 토글 위치 불변.
     - 푸터 개인정보처리방침 링크를 절대 URL(https://jlabstudio.github.io/homeseal/privacy-policy.html)로 변경 — 미니앱 단독 HTML에서도 열림.
+  [v2.9]
+    - EN 모드(lang === "en")에서 내장 샘플 데이터의 표시명을 자연스러운 영어로 매핑
+      (호실 이름·주소·세입자, 점검자·비고·서명자·이의 메모, 방 이름·메모·사진 캡션, 공제 항목, 수리 요청).
+    - 한국어 모드는 기존 그대로. 원본 state 데이터·기록 지문·SHA-256 해시는 절대 바꾸지 않고
+      화면에 표시할 때만 매핑하며, 내장 샘플 레코드(id)의 원래 한국어 값과 정확히 같을 때만 적용한다.
+      사용자가 추가·수정한 값은 그대로 표시한다.
 
   [원본] Muse 공간 'LeaseProof' 서버 버전의 수정·이식용 복사본 — v2.5에서 홈실(HomeSeal)로 브랜드 변경
   ============================================================
@@ -831,6 +837,64 @@ function upgradeSampleSeals(s){
   return changed;
 }
 
+/* v2.9 — EN 모드 전용 내장 샘플 표시명 매핑
+   - 표시할 때만 바꾼다(state 원본 데이터·canonicalRecord·지문·SHA-256 해시는 그대로).
+   - SAMPLE_EN[kind][id][field] = [한국어 원문, 영어 표시명] 쌍.
+   - 내장 샘플 id의 원래 한국어 값과 정확히 같을 때만 영어로 바꾼다 — 사용자가 고친 값·새로 추가한 값은 그대로. */
+var SAMPLE_EN={
+  unit:{
+    1:{name:["햇살빌라 301호","Oak Villa 301"],address:["경기 안양시 동안구 ○○로 12","12 Oak St, Suite A"],tenant:["김민준","Alex Kim"]},
+    2:{name:["햇살빌라 302호","Oak Villa 302"],address:["경기 안양시 동안구 ○○로 12","12 Oak St, Suite A"],tenant:["이서연","Hannah Lee"]},
+    3:{name:["강남 오피스텔 1204호","Downtown Studio 1204"],address:["서울 강남구 ○○대로 45","45 Main Ave, Unit 1204"],tenant:["",""]}
+  },
+  insp:{
+    11:{inspector:["전재성","Jaesung Jeon"],notes:["열쇠 2개, 카드키 1개 인계","2 keys and 1 key card handed over"],signedBy:["김민준","Alex Kim"]},
+    12:{inspector:["전재성","Jaesung Jeon"],notes:["열쇠 2개 인계","2 keys handed over"],signedBy:["이서연","Hannah Lee"],
+        objection:["거실 벽 작은 자국은 입주 전부터 있었어요.","A small mark on the living room wall was already there before move-in."]},
+    13:{inspector:["전재성","Jaesung Jeon"]}
+  },
+  room:{
+    21:{name:["거실","Living room"],memo:["벽지·바닥 이상 없음","Walls and floor OK"],caption:["거실 전경","Living room"]},
+    22:{name:["주방","Kitchen"],memo:["싱크대 수전 정상","Kitchen faucet OK"],caption:["주방","Kitchen"]},
+    23:{name:["욕실","Bathroom"],memo:["타일 줄눈 약간 변색","Grout slightly discolored"],caption:["욕실","Bathroom"]},
+    24:{name:["거실","Living room"],memo:["남쪽 벽 작은 자국 1곳 (기존)","1 small mark on the south wall (pre-existing)"],caption:["거실 전경","Living room"]},
+    25:{name:["주방","Kitchen"],memo:["이상 없음","No issues"],caption:["주방","Kitchen"]},
+    26:{name:["거실","Living room"],memo:["남쪽 벽 자국 외에 소파 자리 벽지 긁힘 추가","Wallpaper scratches behind the sofa in addition to the south wall mark"],caption:["거실 전경 (퇴거)","Living room (move-out)"]},
+    27:{name:["주방","Kitchen"],memo:["가스레인지 기름때","Grease on the gas stove"],caption:["주방 (퇴거)","Kitchen (move-out)"]}
+  },
+  deduction:{
+    31:{label:["거실 벽지 긁힘 보수","Living room wallpaper scratch repair"]},
+    32:{label:["주방 청소","Kitchen cleaning"]}
+  },
+  repair:{
+    41:{title:["욕실 환풍기 소음","Bathroom exhaust fan noise"]},
+    42:{title:["현관 도어락 배터리 교체","Replace smart door lock battery"]}
+  }
+};
+function sampleEn(kind,id,field,value){
+  if(state.lang!=="en") return value;
+  var rec=SAMPLE_EN[kind] && SAMPLE_EN[kind][id];
+  if(!rec) return value;
+  var pair=rec[field];
+  if(!pair || value!==pair[0]) return value;
+  return pair[1];
+}
+/* 폼에서 영어 표시명 그대로 저장하면 원래 한국어 샘플 값으로 되돌려 샘플 데이터·봉인을 보존한다 */
+function sampleKo(kind,id,field,value){
+  if(state.lang!=="en") return value;
+  var rec=SAMPLE_EN[kind] && SAMPLE_EN[kind][id];
+  if(!rec) return value;
+  var pair=rec[field];
+  if(!pair || !pair[0] || value!==pair[1]) return value;
+  return pair[0];
+}
+function locUnit(u,field){ return u?sampleEn("unit",u.id,field,u[field]||""):""; }
+function locInsp(i,field){ return i?sampleEn("insp",i.id,field,i[field]||""):""; }
+function locRoom(r,field){ return r?sampleEn("room",r.id,field,r[field]||""):""; }
+function locCaption(r,p){ return r&&p?sampleEn("room",r.id,"caption",p.caption||""):""; }
+function locDed(d){ return d?sampleEn("deduction",d.id,"label",d.label||""):""; }
+function locRepair(r){ return r?sampleEn("repair",r.id,"title",r.title||""):""; }
+
 /* ---------- 6) 공통 도우미 ---------- */
 function t(){ return STRINGS[state.lang]; }
 function esc(v){ return String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
@@ -1499,7 +1563,7 @@ function quickPreviewHtml(i){
   if(p.items.length) html+='<ul class="quick-list">'+p.items.map(function(it){
     var r=matchRoomForText(rooms, it.text);
     var b=it.status==="issue"?'<span class="badge warn">'+esc(s.quickIssue)+'</span>':(it.status==="ok"?'<span class="badge ok">'+esc(s.quickOk)+'</span>':'<span class="badge dim">'+esc(s.quickNoteLabel)+'</span>');
-    return '<li>'+b+'<span>'+esc(it.text)+'</span>'+(r?'<span class="dim small">→ '+esc(r.name)+'</span>':'')+'</li>';
+    return '<li>'+b+'<span>'+esc(it.text)+'</span>'+(r?'<span class="dim small">→ '+esc(locRoom(r,"name"))+'</span>':'')+'</li>';
   }).join("")+'</ul>';
   if(!meters.length && !p.items.length) html+='<p class="dim small" style="margin:0">'+esc(s.quickNothing)+'</p>';
   html+='<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="applyQuickNote('+i.id+')">'+esc(s.quickApply)+'</button>'
@@ -1582,7 +1646,7 @@ function disputeMessage(unitId){
   var sealed=signedList.length?signedList[signedList.length-1]:null;
   var rec=mo||mi||ins[ins.length-1];
   var L=[];
-  L.push(s.msgGreeting(u.tenant||"",u.name));
+  L.push(s.msgGreeting(locUnit(u,"tenant"),locUnit(u,"name")));
   L.push("");
   if(sealed){
     var ssc=sealCheck(sealed), sfp=savedSealFp(sealed);
@@ -1611,10 +1675,10 @@ function disputeMessage(unitId){
   }
   if(rec){
     var items=[];
-    roomsOf(rec.id).forEach(function(r){ if(r.condition!=="good") items.push(r.name+" — "+condLabel(r.condition)+(r.memo?" ("+r.memo+")":"")); });
+    roomsOf(rec.id).forEach(function(r){ var rm=locRoom(r,"memo"); if(r.condition!=="good") items.push(locRoom(r,"name")+" — "+condLabel(r.condition)+(rm?" ("+rm+")":"")); });
     L.push("· "+s.msgDamageLabel+": "+(items.length?items.join(" / "):s.msgNoDamage));
   }
-  L.push("· "+s.msgDedLabel+": "+money(total)+(deds.length?" ("+deds.map(function(d){return d.label+" "+money(Number(d.amount||0));}).join(", ")+")":""));
+  L.push("· "+s.msgDedLabel+": "+money(total)+(deds.length?" ("+deds.map(function(d){return locDed(d)+" "+money(Number(d.amount||0));}).join(", ")+")":""));
   if(total>dep) L.push("· "+s.msgExtraLabel+": "+money(total-dep)+" ("+s.deposit+" "+money(dep)+")");
   else L.push("· "+s.msgRefundLabel+": "+money(dep-total)+" ("+s.deposit+" "+money(dep)+")");
   L.push("");
@@ -1789,21 +1853,21 @@ function viewHome(){
   /* 다음 할 일 */
   var tasks=[];
   awaiting.forEach(function(i){ var u=unitById(i.unitId);
-    tasks.push({label:s.taskSign,sub:u?u.name:"",act:"go({name:'insp',inspId:"+i.id+"})"}); });
+    tasks.push({label:s.taskSign,sub:u?locUnit(u,"name"):"",act:"go({name:'insp',inspId:"+i.id+"})"}); });
   state.units.forEach(function(u){
     var lw=leaseWarn(u);
     if(lw){
       var ll=lw.code==="expired"?s.taskLeaseExpired:(lw.code==="today"?s.taskLeaseToday:s.taskLeaseSoon(lw.days));
-      tasks.push({label:ll,sub:u.name+" · "+s.leaseEnds+" "+u.leaseEnd,act:"go({name:'unit',unitId:"+u.id+"})"});
+      tasks.push({label:ll,sub:locUnit(u,"name")+" · "+s.leaseEnds+" "+u.leaseEnd,act:"go({name:'unit',unitId:"+u.id+"})"});
     }
     var ins=state.inspections.filter(function(i){return i.unitId===u.id;});
     if(ins.some(function(i){return i.type==="move_out"&&i.status==="draft";}))
-      tasks.push({label:s.taskMoveOut,sub:u.name,act:"go({name:'unit',unitId:"+u.id+"})"});
+      tasks.push({label:s.taskMoveOut,sub:locUnit(u,"name"),act:"go({name:'unit',unitId:"+u.id+"})"});
     else if(u.status!=="vacant"&&!ins.some(function(i){return i.type==="move_in";}))
-      tasks.push({label:s.taskMoveIn,sub:u.name,act:"go({name:'unit',unitId:"+u.id+"})"});
+      tasks.push({label:s.taskMoveIn,sub:locUnit(u,"name"),act:"go({name:'unit',unitId:"+u.id+"})"});
   });
   openRepairs.forEach(function(r){ var u=unitById(r.unitId);
-    tasks.push({label:s.taskRepair+": "+r.title,sub:u?u.name:"",act:"go({name:'repairs'})"}); });
+    tasks.push({label:s.taskRepair+": "+locRepair(r),sub:u?locUnit(u,"name"):"",act:"go({name:'repairs'})"}); });
   html+='<section class="card" style="margin-top:14px"><h2>'+esc(s.nextTasks)+'</h2>';
   if(!tasks.length) html+='<p class="dim" style="margin:0">'+esc(s.noTasks)+'</p>';
   tasks.forEach(function(task){
@@ -1841,7 +1905,7 @@ function unitCardsHtml(){
   var s=t(), q=state.search.trim().toLowerCase();
   if(!state.units.length) return '<p class="dim small" style="grid-column:1/-1">'+esc(s.noUnits)+'</p>';
   var units=state.units.filter(function(u){
-    return !q || ((u.name||"")+" "+(u.address||"")+" "+(u.tenant||"")).toLowerCase().indexOf(q)>=0;
+    return !q || (locUnit(u,"name")+" "+locUnit(u,"address")+" "+locUnit(u,"tenant")).toLowerCase().indexOf(q)>=0;
   });
   if(state.awaitOnly) units=units.filter(function(u){
     return state.inspections.some(function(i){return i.unitId===u.id&&i.status==="awaiting";});
@@ -1850,11 +1914,11 @@ function unitCardsHtml(){
   return units.map(function(u){
     var cover=coverOf(u.id), lw=leaseWarn(u);
     return '<article class="card" style="margin:0">'
-      +(cover?'<img class="unit-cover" src="'+esc(cover)+'" alt="'+esc(u.name)+'" onerror="photoFail(this)">':'')
-      +'<div class="row" style="justify-content:space-between;margin-top:10px"><h3 style="margin:0">'+esc(u.name)+'</h3>'
+      +(cover?'<img class="unit-cover" src="'+esc(cover)+'" alt="'+esc(locUnit(u,"name"))+'" onerror="photoFail(this)">':'')
+      +'<div class="row" style="justify-content:space-between;margin-top:10px"><h3 style="margin:0">'+esc(locUnit(u,"name"))+'</h3>'
       +'<div class="unit-badges">'+(lw?'<span class="badge '+lw.level+'">'+esc(lw.label)+'</span>':'')+statusBadge(u)+'</div></div>'
-      +'<p class="dim small" style="margin:.3rem 0">'+esc(u.address)+'</p>'
-      +'<p class="small" style="margin:.3rem 0">'+esc(s.tenant)+': <strong>'+esc(u.tenant||s.noTenant)+'</strong>'
+      +'<p class="dim small" style="margin:.3rem 0">'+esc(locUnit(u,"address"))+'</p>'
+      +'<p class="small" style="margin:.3rem 0">'+esc(s.tenant)+': <strong>'+esc(locUnit(u,"tenant")||s.noTenant)+'</strong>'
       +(u.leaseEnd?' · '+esc(s.leaseEnds)+' '+esc(u.leaseEnd):'')+'</p>'
       +'<p class="small tnum" style="margin:.3rem 0">'+esc(s.deposit)+' '+money(u.deposit)+' · '+esc(s.rent)+' '+money(u.rent)+'</p>'
       +'<button class="btn" style="width:100%;margin-top:8px" onclick="go({name:\'unit\',unitId:'+u.id+'})">'+esc(s.open)+'</button></article>';
@@ -1884,9 +1948,9 @@ function openUnitForm(unit){
   var s=t(), u=unit||{name:"",address:"",tenant:"",status:"vacant",deposit:0,rent:0,leaseEnd:""};
   showModal(
     '<h2>'+esc(unit?s.editUnitTitle:s.addUnitTitle)+'</h2>'
-    +field(s.unitName,'<input id="f-name" value="'+esc(u.name)+'">')
-    +field(s.address,'<input id="f-address" value="'+esc(u.address)+'">')
-    +field(s.tenantName,'<input id="f-tenant" value="'+esc(u.tenant)+'">')
+    +field(s.unitName,'<input id="f-name" value="'+esc(locUnit(u,"name"))+'">')
+    +field(s.address,'<input id="f-address" value="'+esc(locUnit(u,"address"))+'">')
+    +field(s.tenantName,'<input id="f-tenant" value="'+esc(locUnit(u,"tenant"))+'">')
     +field(s.status,'<select id="f-status">'
       +opt("vacant",s.vacant,u.status)+opt("occupied",s.occupied,u.status)+opt("moving_out",s.movingOut,u.status)+'</select>')
     +unitMoneyField(s.deposit,"f-deposit",u.deposit)
@@ -1930,7 +1994,7 @@ function opt(v,label,cur){ return '<option value="'+v+'"'+(v===cur?" selected":"
 function val(id){ var el=document.getElementById(id); return el?el.value.trim():""; }
 function saveUnit(id){
   var ex=id?unitById(id):null;
-  var data={name:val("f-name")||"새 호실",address:val("f-address"),tenant:val("f-tenant"),
+  var data={name:sampleKo("unit",id,"name",val("f-name"))||"새 호실",address:sampleKo("unit",id,"address",val("f-address")),tenant:sampleKo("unit",id,"tenant",val("f-tenant")),
     status:val("f-status"),deposit:unitMoneyValue("f-deposit",ex?ex.deposit:null),rent:unitMoneyValue("f-rent",ex?ex.rent:null),leaseEnd:val("f-leaseEnd")};
   if(id){ var u=unitById(id); if(u){ for(var k in data) u[k]=data[k]; } }
   else { data.id=nextId(); state.units.push(data); }
@@ -1967,9 +2031,9 @@ function viewUnit(unitId){
   if(!u) return '<section class="card">'+esc(s.noTasks)+'</section>';
   var ins=state.inspections.filter(function(i){return i.unitId===unitId;});
   var lwU=leaseWarn(u);
-  var html=backBar(u.name,(lwU?'<span class="badge '+lwU.level+'">'+esc(lwU.label)+'</span> ':'')+statusBadge(u));
-  html+='<section class="card"><p class="dim small" style="margin:0 0 6px">'+esc(u.address)+'</p>'
-    +'<p style="margin:0">'+esc(s.tenant)+': <strong>'+esc(u.tenant||s.noTenant)+'</strong>'
+  var html=backBar(locUnit(u,"name"),(lwU?'<span class="badge '+lwU.level+'">'+esc(lwU.label)+'</span> ':'')+statusBadge(u));
+  html+='<section class="card"><p class="dim small" style="margin:0 0 6px">'+esc(locUnit(u,"address"))+'</p>'
+    +'<p style="margin:0">'+esc(s.tenant)+': <strong>'+esc(locUnit(u,"tenant")||s.noTenant)+'</strong>'
     +(u.leaseEnd?' · '+esc(s.leaseEnds)+' '+esc(u.leaseEnd):'')+'</p>'
     +'<p class="tnum" style="margin:6px 0 12px">'+esc(s.deposit)+' <strong>'+money(u.deposit)+'</strong> · '+esc(s.rent)+' <strong>'+money(u.rent)+'</strong></p>'
     +'<button class="btn sub" onclick="openUnitForm(unitById('+u.id+'))">✎ '+esc(s.edit)+'</button></section>';
@@ -1980,7 +2044,7 @@ function viewUnit(unitId){
       +esc(type==="move_in"?s.moveIn:s.moveOut)+'</h3>'+(i?inspBadge(i):'<span class="badge dim">—</span>')+'</div>';
     if(i){
       var photoCount=roomsOf(i.id).reduce(function(n,r){return n+r.photos.length;},0);
-      html+='<p class="dim small">'+esc(i.date)+' · '+esc(s.inspector)+' '+esc(i.inspector)+' · 📷 '+photoCount+'</p>'
+      html+='<p class="dim small">'+esc(i.date)+' · '+esc(s.inspector)+' '+esc(locInsp(i,"inspector"))+' · 📷 '+photoCount+'</p>'
         +'<button class="btn" style="width:100%" onclick="go({name:\'insp\',inspId:'+i.id+'})">'+esc(s.open)+'</button>';
     }else{
       html+='<button class="btn" style="width:100%;margin-top:10px" onclick="createInsp('+u.id+',\''+type+'\')">＋ '
@@ -2012,7 +2076,7 @@ function viewInsp(inspId){
   var u=unitById(i.unitId), locked=(i.status==="awaiting"||i.status==="signed");
   var html='<div class="row" style="justify-content:space-between;margin-bottom:14px">'
     +'<button class="btn sub" onclick="go({name:\'unit\',unitId:'+i.unitId+'})">'+esc(s.back)+'</button>'
-    +'<h2 style="margin:0;flex:1;text-align:center">'+esc((u?u.name:"")+" · "+(i.type==="move_in"?s.moveIn:s.moveOut))+'</h2>'
+    +'<h2 style="margin:0;flex:1;text-align:center">'+esc((u?locUnit(u,"name"):"")+" · "+(i.type==="move_in"?s.moveIn:s.moveOut))+'</h2>'
     +inspBadge(i)+'</div>';
   var prog=inspProgress(i);
   html+=sealBrokenCard(i);
@@ -2032,8 +2096,8 @@ function viewInsp(inspId){
     if(!isSigned) html+='<p class="small" style="margin:6px 0 0">'+esc(s.awaitingBanner2)+'</p>';
     if(!isSigned && i.requestedAt) html+='<p class="small" style="margin:6px 0 0">'+esc(s.requestedAt)+': '+esc(i.requestedAt)+'</p>';
     if(isSigned){
-      html+='<p class="small" style="margin:6px 0 0">'+esc(s.signedBy)+': '+esc(i.signedBy)+' · '+esc(i.signedAt)+'</p>'
-        +(i.objection?'<p class="small" style="margin:6px 0 0">'+esc(s.objection)+': '+esc(i.objection)+'</p>':'')
+      html+='<p class="small" style="margin:6px 0 0">'+esc(s.signedBy)+': '+esc(locInsp(i,"signedBy"))+' · '+esc(i.signedAt)+'</p>'
+        +(i.objection?'<p class="small" style="margin:6px 0 0">'+esc(s.objection)+': '+esc(locInsp(i,"objection"))+'</p>':'')
         +(i.sig?'<img class="sig-img" src="'+esc(i.sig)+'" alt="'+esc(s.sigPreviewBadge)+'">':'')
         +sealHtml(i)
         +'<p class="small dim" style="margin:6px 0 0">'+esc(s.sigPreviewBadge)+'</p>';
@@ -2045,21 +2109,21 @@ function viewInsp(inspId){
   /* 점검 정보 */
   html+='<section class="card"><h3>'+esc(s.meters)+'</h3><div class="grid cols3 insp-meta">'
     +metaField(s.inspDate,"date",i.date,"date",locked)
-    +metaField(s.inspector,"inspector",i.inspector,"text",locked)
+    +metaField(s.inspector,"inspector",locInsp(i,"inspector"),"text",locked)
     +metaField(s.electric,"electric",i.electric,"text",locked)
     +metaField(s.water,"water",i.water,"text",locked)
     +metaField(s.gas,"gas",i.gas,"text",locked)
-    +'</div>'+field(s.notes,'<textarea id="m-notes" rows="2" '+(locked?"disabled":"")+' onchange="setMeta('+i.id+',\'notes\',this.value)">'+esc(i.notes)+'</textarea>')
+    +'</div>'+field(s.notes,'<textarea id="m-notes" rows="2" '+(locked?"disabled":"")+' onchange="setMeta('+i.id+',\'notes\',this.value)">'+esc(locInsp(i,"notes"))+'</textarea>')
     +'</section>';
   /* 방별 기록 */
   html+='<h2>'+esc(s.rooms)+'</h2>';
   roomsOf(i.id).forEach(function(r){
-    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(r.name)+'</h3>'+condBadge(r.condition)+'</div>'
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(locRoom(r,"name"))+'</h3>'+condBadge(r.condition)+'</div>'
       +'<div class="grid cols2" style="margin:10px 0">';
     if(!r.photos.length) html+='<div class="photo placeholder">'+esc(s.noPhoto)+'</div>';
     r.photos.forEach(function(p,idx){
-      html+='<figure style="margin:0"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(p.caption||r.name)+'" onerror="photoFail(this)">'
-        +'<figcaption class="dim small" style="margin-top:4px">'+esc(p.caption||"")+(p.takenAt?' · '+esc(p.takenAt):'')
+      html+='<figure style="margin:0"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(locCaption(r,p)||locRoom(r,"name"))+'" onerror="photoFail(this)">'
+        +'<figcaption class="dim small" style="margin-top:4px">'+esc(locCaption(r,p))+(p.takenAt?' · '+esc(p.takenAt):'')
         +'<div class="photo-meta">'+photoBadges(p)+'</div>'
         +photoScanNoteHtml(p)
         +(locked?' · 🔒':' <button class="chip-btn" onclick="deletePhoto('+r.id+','+idx+')">'+esc(s.deletePhoto)+'</button>')
@@ -2070,11 +2134,11 @@ function viewInsp(inspId){
       html+='<div class="field"><label>'+esc(s.condition)+'</label><select onchange="setRoom('+r.id+',\'condition\',this.value)">'
         +opt("good",s.good,r.condition)+opt("fair",s.fair,r.condition)
         +opt("damaged",s.damaged,r.condition)+opt("needs_repair",s.needsRepair,r.condition)+'</select></div>'
-        +field(s.memo,'<textarea rows="2" placeholder="'+esc(s.memoPh)+'" onchange="setRoom('+r.id+',\'memo\',this.value)">'+esc(r.memo)+'</textarea>')
+        +field(s.memo,'<textarea rows="2" placeholder="'+esc(s.memoPh)+'" onchange="setRoom('+r.id+',\'memo\',this.value)">'+esc(locRoom(r,"memo"))+'</textarea>')
         +'<label class="btn sub file-btn">📷 '+esc(s.addPhoto)
         +'<input type="file" accept="image/*" multiple style="display:none" onchange="addPhotos('+r.id+',this)"></label>';
-    }else if(r.memo){
-      html+='<p class="small" style="margin:0">'+esc(s.memo)+': '+esc(r.memo)+'</p>';
+    }else if(locRoom(r,"memo")){
+      html+='<p class="small" style="margin:0">'+esc(s.memo)+': '+esc(locRoom(r,"memo"))+'</p>';
     }
     html+='</section>';
   });
@@ -2224,25 +2288,25 @@ function viewTenant(inspId){
   var u=unitById(i.unitId);
   var html='<div class="row" style="margin-bottom:14px"><button class="btn sub" onclick="go({name:\'insp\',inspId:'+i.id+'})">'+esc(s.back)+'</button></div>'
     +'<section class="card"><h2>'+esc(s.tenantTitle)+'</h2><p class="dim">'+esc(s.tenantIntro)+'</p>'
-    +'<p><strong>'+esc(u?u.name:"")+'</strong> · '+esc(i.type==="move_in"?s.moveIn:s.moveOut)+' · '+esc(i.date)+'</p></section>';
+    +'<p><strong>'+esc(u?locUnit(u,"name"):"")+'</strong> · '+esc(i.type==="move_in"?s.moveIn:s.moveOut)+' · '+esc(i.date)+'</p></section>';
   html+=sealBrokenCard(i);
   roomsOf(i.id).forEach(function(r){
-    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(r.name)+'</h3>'+condBadge(r.condition)+'</div>';
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(locRoom(r,"name"))+'</h3>'+condBadge(r.condition)+'</div>';
     if(r.photos.length){
       html+='<div class="grid cols2" style="margin:10px 0">';
       r.photos.forEach(function(p){
-        html+='<figure style="margin:0"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(p.caption||r.name)+'" onerror="photoFail(this)">'
-          +'<figcaption class="dim small" style="margin-top:4px">'+esc(p.caption||"")+(p.takenAt?' · '+esc(p.takenAt):'')+'<div class="photo-meta">'+photoBadges(p)+'</div>'+photoScanNoteHtml(p)+'</figcaption></figure>';
+        html+='<figure style="margin:0"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(locCaption(r,p)||locRoom(r,"name"))+'" onerror="photoFail(this)">'
+          +'<figcaption class="dim small" style="margin-top:4px">'+esc(locCaption(r,p))+(p.takenAt?' · '+esc(p.takenAt):'')+'<div class="photo-meta">'+photoBadges(p)+'</div>'+photoScanNoteHtml(p)+'</figcaption></figure>';
       });
       html+='</div>';
     }
-    if(r.memo) html+='<p class="small" style="margin:0">'+esc(r.memo)+'</p>';
+    if(locRoom(r,"memo")) html+='<p class="small" style="margin:0">'+esc(locRoom(r,"memo"))+'</p>';
     html+='</section>';
   });
   if(i.status==="signed"){
     html+='<section class="card" style="background:var(--ok-bg)"><strong>🔒 '+esc(s.signed)+'</strong>'
-      +'<p class="small">'+esc(s.signedBy)+': '+esc(i.signedBy)+' · '+esc(i.signedAt)+'</p>'
-      +(i.objection?'<p class="small">'+esc(s.objection)+': '+esc(i.objection)+'</p>':'')
+      +'<p class="small">'+esc(s.signedBy)+': '+esc(locInsp(i,"signedBy"))+' · '+esc(i.signedAt)+'</p>'
+      +(i.objection?'<p class="small">'+esc(s.objection)+': '+esc(locInsp(i,"objection"))+'</p>':'')
       +(i.sig?'<img class="sig-img" src="'+esc(i.sig)+'" alt="'+esc(s.sigPreviewBadge)+'">':'')
       +sealHtml(i)
       +'<p class="small dim" style="margin:6px 0 0">'+esc(s.sigPreviewBadge)+'</p>'
@@ -2316,7 +2380,7 @@ function viewCompare(unitId){
   var s=t(), u=unitById(unitId);
   var mi=latestInsp(unitId,"move_in"), mo=latestInsp(unitId,"move_out");
   var html='<div class="row" style="margin-bottom:14px"><button class="btn sub" onclick="go({name:\'unit\',unitId:'+unitId+'})">'+esc(s.back)+'</button></div>'
-    +'<h2>'+esc(s.compareTitle)+' — '+esc(u?u.name:"")+'</h2><p class="dim">'+esc(s.compareHelp)+'</p>';
+    +'<h2>'+esc(s.compareTitle)+' — '+esc(u?locUnit(u,"name"):"")+'</h2><p class="dim">'+esc(s.compareHelp)+'</p>';
   if(!mi||!mo){
     if(!mi) return html+'<section class="card compare-empty"><h3 style="margin:0 0 6px">'+esc(s.compareNoMoveIn)+'</h3>'
       +'<p class="dim small" style="margin:0 0 10px">'+esc(s.compareNoMoveInHint)+'</p>'
@@ -2347,7 +2411,7 @@ function viewCompare(unitId){
         : rb<ra ? '<span class="badge ok">'+esc(s.improved)+'</span>'
         : '<span class="badge dim">'+esc(s.unchanged)+'</span>';
     }
-    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(name)+'</h3>'+badge+'</div>'
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(a?locRoom(a,"name"):(b?locRoom(b,"name"):name))+'</h3>'+badge+'</div>'
       +curtainHtml(a,b)
       +'<div class="cmp-grid">'+compareCell(s.moveIn,a)+compareCell(s.moveOut,b)+'</div></section>';
   });
@@ -2359,13 +2423,13 @@ function compareCell(label,r){
   var s=t();
   if(!r) return '<div class="cmp-cell"><div class="cmp-head"><span class="cmp-chip">'+esc(label)+'</span></div><p class="dim small" style="margin:0">'+esc(s.noPhoto)+'</p></div>';
   var photos=(r.photos||[]).map(function(p,idx){
-    return '<figure style="margin:0 0 8px"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(p.caption||r.name)+'" onerror="photoFail(this)">'
-      +'<figcaption class="dim small" style="margin-top:5px">'+esc(p.caption||(r.name+" "+(idx+1)))
+    return '<figure style="margin:0 0 8px"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(locCaption(r,p)||locRoom(r,"name"))+'" onerror="photoFail(this)">'
+      +'<figcaption class="dim small" style="margin-top:5px">'+esc(locCaption(r,p)||(locRoom(r,"name")+" "+(idx+1)))
       +(p.takenAt?' <span class="date-pill tnum">'+esc(p.takenAt)+'</span>':'')+'</figcaption></figure>';
   }).join("");
   return '<div class="cmp-cell"><div class="cmp-head"><span class="cmp-chip">'+esc(label)+'</span>'+condBadge(r.condition)+'</div>'
     +(photos||'<div class="photo placeholder" style="margin:8px 0">'+esc(s.noPhoto)+'</div>')
-    +'<p class="small" style="margin:0">'+esc(r.memo||"")+'</p></div>';
+    +'<p class="small" style="margin:0">'+esc(locRoom(r,"memo")||"")+'</p></div>';
 }
 function viewDeposit(unitId){
   var s=t(), u=unitById(unitId);
@@ -2373,13 +2437,13 @@ function viewDeposit(unitId){
   var total=deds.reduce(function(n,d){return n+Number(d.amount||0);},0);
   var dep=Number(u?u.deposit:0)||0;
   var html='<div class="row" style="margin-bottom:14px"><button class="btn sub" onclick="go({name:\'unit\',unitId:'+unitId+'})">'+esc(s.back)+'</button></div>'
-    +'<h2>'+esc(s.depositReport)+' — '+esc(u?u.name:"")+'</h2>'
+    +'<h2>'+esc(s.depositReport)+' — '+esc(u?locUnit(u,"name"):"")+'</h2>'
     +integrityCardHtml(unitId)
     +'<section class="card receipt"><div class="receipt-top"><span class="receipt-label">'+esc(s.receiptLabel)+'</span>'
     +'<span class="receipt-sub tnum">'+esc(s.receiptDeduct)+' '+money(total)+'</span></div>'
     +'<div class="receipt-row"><span>'+esc(s.deposit)+'</span><span class="tnum">'+money(dep)+'</span></div>';
   deds.forEach(function(d){
-    html+='<div class="receipt-row"><span>'+esc(d.label)+' <button class="chip-btn" onclick="deleteDeduction('+d.id+')">✕</button></span>'
+    html+='<div class="receipt-row"><span>'+esc(locDed(d))+' <button class="chip-btn" onclick="deleteDeduction('+d.id+')">✕</button></span>'
       +'<span class="tnum" style="color:var(--bad)">− '+money(d.amount)+'</span></div>';
   });
   html+=(total>dep
@@ -2431,19 +2495,19 @@ function downloadReport(unitId){
   var s=t(), u=unitById(unitId);
   var deds=state.deductions.filter(function(d){return d.unitId===unitId;});
   var total=deds.reduce(function(n,d){return n+Number(d.amount||0);},0);
-  var rows=deds.map(function(d){return "<tr><td>"+esc(d.label)+"</td><td style='text-align:right'>− "+money(d.amount)+"</td></tr>";}).join("");
+  var rows=deds.map(function(d){return "<tr><td>"+esc(locDed(d))+"</td><td style='text-align:right'>− "+money(d.amount)+"</td></tr>";}).join("");
   var unitInsps=state.inspections.filter(function(i){return i.unitId===unitId;});
   var anySealBroken=unitInsps.some(function(x){ var xs=sealCheck(x); return xs.checked&&!xs.ok; });
   var inspHtml=unitInsps.map(function(i){
     var roomsHtml=roomsOf(i.id).map(function(r){
       var photos=(r.photos||[]).map(function(p){
-        return "<figure><img src=\""+escAttr(p.src)+"\" alt=\""+escAttr(p.caption||r.name)+"\">"
-          +"<figcaption>"+esc(p.caption||r.name)+(p.takenAt?" · "+esc(p.takenAt):"")+" · "+esc(photoFlagLabels(p).join(" · "))
+        return "<figure><img src=\""+escAttr(p.src)+"\" alt=\""+escAttr(locCaption(r,p)||locRoom(r,"name"))+"\">"
+          +"<figcaption>"+esc(locCaption(r,p)||locRoom(r,"name"))+(p.takenAt?" · "+esc(p.takenAt):"")+" · "+esc(photoFlagLabels(p).join(" · "))
           +(String(p.src||"").indexOf("data:image/svg+xml")===0?"":"<br><span class='dim'>"+esc(s.photoScanNote)+"</span>")
           +"</figcaption></figure>";
       }).join("");
-      return "<div class='room'><h3>"+esc(r.name)+" — "+esc(condLabel(r.condition))+"</h3>"
-        +(r.memo?"<p class='memo'>"+esc(s.memo)+": "+esc(r.memo)+"</p>":"")
+      return "<div class='room'><h3>"+esc(locRoom(r,"name"))+" — "+esc(condLabel(r.condition))+"</h3>"
+        +(locRoom(r,"memo")?"<p class='memo'>"+esc(s.memo)+": "+esc(locRoom(r,"memo"))+"</p>":"")
         +(photos?"<div class='photos'>"+photos+"</div>":"<p class='dim'>"+esc(s.noPhoto)+"</p>")
         +"</div>";
     }).join("");
@@ -2458,14 +2522,14 @@ function downloadReport(unitId){
       :"";
     return "<section class='insp'><h2>"+esc(i.type==="move_in"?s.moveIn:s.moveOut)+" · "+esc(i.date)+" · "+esc(stLabel)+"</h2>"
       +(broken?"<p class='warn'><strong>"+esc(s.sealBrokenTitle)+"</strong></p>":"")
-      +"<p>"+esc(s.inspector)+": "+esc(i.inspector||"")+"</p>"
+      +"<p>"+esc(s.inspector)+": "+esc(locInsp(i,"inspector")||"")+"</p>"
       +"<table class='meters'><tr><th></th><th>"+esc(s.electric)+"</th><th>"+esc(s.water)+"</th><th>"+esc(s.gas)+"</th></tr>"
       +"<tr><td>"+esc(s.reportMeters)+"</td><td>"+esc(i.electric||s.noValue)+"</td><td>"+esc(i.water||s.noValue)+"</td><td>"+esc(i.gas||s.noValue)+"</td></tr></table>"
-      +(i.notes?"<p>"+esc(s.notes)+": "+esc(i.notes)+"</p>":"")
+      +(locInsp(i,"notes")?"<p>"+esc(s.notes)+": "+esc(locInsp(i,"notes"))+"</p>":"")
       +(i.requestedAt?"<p>"+esc(s.requestedAt)+": "+esc(i.requestedAt)+"</p>":"")
-      +(i.signedBy?"<p><strong>"+esc(s.signedBy)+": "+esc(i.signedBy)+" · "+esc(i.signedAt)+"</strong></p>":"")
+      +(locInsp(i,"signedBy")?"<p><strong>"+esc(s.signedBy)+": "+esc(locInsp(i,"signedBy"))+" · "+esc(i.signedAt)+"</strong></p>":"")
       +sealBlock
-      +(i.objection?"<p>"+esc(s.objection)+": "+esc(i.objection)+"</p>":"")
+      +(locInsp(i,"objection")?"<p>"+esc(s.objection)+": "+esc(locInsp(i,"objection"))+"</p>":"")
       +(i.sig?"<p><img class='sig' src=\""+escAttr(i.sig)+"\" alt='signature'></p><p class='dim'>"+esc(s.sigPreviewBadge)+"</p>":"")
       +(i.hash?"<p><strong>"+esc(s.reportHash)+" (SHA-256):</strong> <code>"+esc(i.hash)+"</code></p>":"")
       +(sc.checked?"<p><strong>"+esc(sc.ok?s.sealVerified:s.chkSealBroken(1))+"</strong></p>":"")
@@ -2474,7 +2538,7 @@ function downloadReport(unitId){
       +"</section>";
   }).join("");
   var doc="<!doctype html><html lang='"+state.lang+"'><head><meta charset='utf-8'>"
-    +"<title>"+esc(s.brand)+" — "+esc(u?u.name:"")+"</title>"
+    +"<title>"+esc(s.brand)+" — "+esc(u?locUnit(u,"name"):"")+"</title>"
     +"<style>body{font-family:sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#16232e;line-height:1.5}"
     +"table{width:100%;border-collapse:collapse}td,th{padding:6px 4px;border-bottom:1px solid #e2e9f0;text-align:left}"
     +"h2{margin:28px 0 8px;font-size:19px}h3{margin:14px 0 6px;font-size:15px}"
@@ -2501,7 +2565,7 @@ function downloadReport(unitId){
     +".total td{border-top:2px solid #0b6b48;border-bottom:0;font-size:15px;padding-top:10px}"
     +"@media print{body{margin:0;padding:0}.photos figure{width:46%}.insp:first-of-type{page-break-before:avoid}}"
     +"</style></head><body>"
-    +"<h1><img class='rlogo' src='"+BRAND_ICON+"' alt=''>"+esc(s.brand)+" · "+esc(u?u.name:"")+"</h1><p>"+esc(u?u.address:"")+" · "+esc(s.tenant)+": "+esc(u?u.tenant:"")+"</p>"
+    +"<h1><img class='rlogo' src='"+BRAND_ICON+"' alt=''>"+esc(s.brand)+" · "+esc(u?locUnit(u,"name"):"")+"</h1><p>"+esc(u?locUnit(u,"address"):"")+" · "+esc(s.tenant)+": "+esc(u?locUnit(u,"tenant"):"")+"</p>"
     +(anySealBroken?"<p class='warn' style='font-size:15px'><strong>"+esc(s.sealBrokenTitle)+" — "+esc(s.sealBrokenShort)+"</strong></p>":"")
     +inspHtml
     +"<h2>"+esc(s.depositReport)+"</h2><table><tr><td>"+esc(s.deposit)+"</td><td style='text-align:right'>"+money(u?u.deposit:0)+"</td></tr>"
@@ -2518,14 +2582,14 @@ function viewRepairs(){
   var html='<h2>'+esc(s.repairTitle)+'</h2>';
   state.repairs.slice().reverse().forEach(function(r){
     var u=unitById(r.unitId);
-    html+='<section class="card"><div class="row" style="justify-content:space-between"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>'+esc(r.title)+'</strong>'
-      +'<div class="dim small">'+esc(u?u.name:"")+' · '+esc(r.date)+'</div></div>'
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>'+esc(locRepair(r))+'</strong>'
+      +'<div class="dim small">'+esc(u?locUnit(u,"name"):"")+' · '+esc(r.date)+'</div></div>'
       +(r.status==="done"?'<span class="badge ok">'+esc(s.doneBadge)+'</span>'
         :'<span class="badge warn">'+esc(s.open2)+'</span>')+'</div>'
       +(r.status!=="done"?'<button class="btn sub" style="margin-top:10px" onclick="finishRepair('+r.id+')">'+esc(s.done)+'</button>':'')
       +'</section>';
   });
-  var opts=state.units.map(function(u){return opt(String(u.id),u.name,"");}).join("");
+  var opts=state.units.map(function(u){return opt(String(u.id),locUnit(u,"name"),"");}).join("");
   html+='<section class="card"><h3>'+esc(s.addRepair)+'</h3>'
     +field(s.units,'<select id="rep-unit">'+opts+'</select>')
     +field(s.repairTitle,'<input id="rep-title" placeholder="'+esc(s.repairPh)+'">')
