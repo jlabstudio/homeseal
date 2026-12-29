@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   ============================================================
-  홈실 (HomeSeal) — 입주·퇴거 사진 봉인 (단일 파일 미니앱 · v2.7)
+  홈실 (HomeSeal) — 입주·퇴거 사진 봉인 (단일 파일 미니앱 · v2.8)
   ============================================================
   [구조]
     1) style 블록  : 디자인 토큰(:root) + 공통 컴포넌트 (라이트/다크 자동)
@@ -40,6 +40,9 @@
       choosePlan·loadState·importBackup에서 유료 plan 차단(무료 3호실 한도 유지).
     - 잠금 배너 과장 표현 완화: "서명 완료되어 잠겼어요. 서명 후 변경이 감지되는 기록입니다." (EN 동일 취지).
     - EN 선택 시 $ USD, 한국어 선택 시 ₩ 원 자동 전환(이후 수동 통화 토글은 자유).
+  [v2.8]
+    - 모바일(≤520px) 헤더 2행 고정: 1행 아이콘+브랜드/부제목, 2행 언어·통화 토글 좌우 정렬 — KO↔EN 전환에도 토글 위치 불변.
+    - 푸터 개인정보처리방침 링크를 절대 URL(https://jlabstudio.github.io/homeseal/privacy-policy.html)로 변경 — 미니앱 단독 HTML에서도 열림.
 
   [원본] Muse 공간 'LeaseProof' 서버 버전의 수정·이식용 복사본 — v2.5에서 홈실(HomeSeal)로 브랜드 변경
   ============================================================
@@ -127,9 +130,11 @@
   .tnum{font-variant-numeric:tabular-nums}
 
   /* ===== 공통 컴포넌트 ===== */
-  .topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .topbar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-bottom:12px}
+  .top-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+  .top-actions .seg .chip-btn{width:56px;padding:0 .35rem;white-space:nowrap;text-align:center}
   .logo{display:flex;align-items:center;gap:8px;font-size:21px;font-weight:800;letter-spacing:-.035em;line-height:1.1;min-width:0}
-  .logo-text{min-width:0}
+  .logo-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .brand-icon{width:34px;height:34px;border-radius:9px;display:block;flex:0 0 auto;box-shadow:0 2px 6px rgba(29,78,216,.28)}
   .logo span{color:var(--dim);font-weight:600;font-size:12.5px;margin-left:6px;letter-spacing:0}
   .spacer{flex:1}
@@ -140,7 +145,13 @@
     border-radius:999px;padding:2px;gap:2px}
   .seg .chip-btn{background:transparent;border-color:transparent;color:var(--dim);padding:0 .62rem}
   .seg .chip-btn.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent);box-shadow:none}
-  @media(max-width:430px){.logo span{display:block;margin-left:0;font-size:11.5px;margin-top:1px}}
+  @media(max-width:520px){
+    .topbar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:center}
+    .topbar .spacer{display:none}
+    .topbar .logo{width:100%;min-width:0}
+    .logo span{display:block;margin-left:0;font-size:11.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .top-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+  }
   .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:16px;padding:4px;
     background:var(--surface-alt);border:1px solid var(--border);border-radius:14px}
   .nav button{background:transparent;border:0;border-radius:10px;padding:.5rem .4rem;font-weight:700;font-size:14.5px;
@@ -1733,12 +1744,14 @@ function go(view){ state.view=view; render(); window.scrollTo(0,0); }
 function render(){
   var s=t(), v=state.view, html="";
   html+='<div class="topbar"><div class="logo"><img class="brand-icon" src="'+BRAND_ICON+'" alt="" width="34" height="34"><div class="logo-text">'+esc(s.brand)+'<span>'+esc(s.tagline)+'</span></div></div><div class="spacer"></div>'
+    +'<div class="top-actions">'
     +'<div class="seg" role="group" aria-label="Language">'
     +'<button class="chip-btn'+(state.lang==="ko"?" on":"")+'" onclick="setLang(\'ko\')">한국어</button>'
     +'<button class="chip-btn'+(state.lang==="en"?" on":"")+'" onclick="setLang(\'en\')">EN</button></div>'
     +'<div class="seg" role="group" aria-label="Currency">'
     +'<button class="chip-btn'+(state.currency==="KRW"?" on":"")+'" onclick="setCurrency(\'KRW\')">₩ 원</button>'
-    +'<button class="chip-btn'+(state.currency==="USD"?" on":"")+'" onclick="setCurrency(\'USD\')">$ USD</button></div></div>';
+    +'<button class="chip-btn'+(state.currency==="USD"?" on":"")+'" onclick="setCurrency(\'USD\')">$ USD</button></div>'
+    +'</div></div>';
   var navName=(v.name==="repairs")?"repairs":(v.name==="plans")?"plans":"home";
   html+='<nav class="nav">'
     +'<button class="'+(navName==="home"?"on":"")+'" onclick="go({name:\'home\'})">'+esc(s.units)+'</button>'
@@ -2575,7 +2588,7 @@ function footerHtml(){
     +'</div>'
     +'<p class="dim small" style="margin:10px 0 0;line-height:1.45">'+esc(s.backupWarn)+'</p>'
     +'</details>'
-    +'<p class="dim small" style="margin:10px 0 0"><a href="./privacy-policy.html" target="_blank" rel="noopener">'+esc(s.privacyLink)+'</a></p>'
+    +'<p class="dim small" style="margin:10px 0 0"><a href="https://jlabstudio.github.io/homeseal/privacy-policy.html" target="_blank" rel="noopener">'+esc(s.privacyLink)+'</a></p>'
     +'<p class="dim small" style="margin:6px 0 0">'+esc(s.brandFull)+' · '+esc(s.tagline)+'</p></footer>';
 }
 function exportBackup(){
