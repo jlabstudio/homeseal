@@ -1,0 +1,2780 @@
+<!doctype html>
+<!--
+  ============================================================
+  홈실 (HomeSeal) — 입주·퇴거 사진 봉인 (단일 파일 미니앱 · v2.7)
+  ============================================================
+  [구조]
+    1) style 블록  : 디자인 토큰(:root) + 공통 컴포넌트 (라이트/다크 자동)
+    2) script 블록 :
+       - STRINGS  : 한국어/영어 문구 사전
+       - PLANS    : 요금제 (가격·호실 수 제한)
+       - 저장      : localStorage 자동 저장 (항목별 키)
+       - 예시 삽화 : 인라인 SVG 데이터 URI (외부 이미지 파일 없음)
+       - render()  : 화면 (호실/점검/서명/비교/공제/수리/요금제)
+
+  [저장 방식 — localStorage]
+    lp.settings        {lang, currency, plan}
+    lp.units           호실 목록
+    lp.inspections     점검 목록 (서명 정보·서명 이미지 포함)
+    lp.rooms           방 목록 (사진 제외)
+    lp.photos.<방id>   그 방의 사진 배열 (업로드 시 최대 1000px JPEG로 축소)
+    lp.deductions      공제 항목
+    lp.repairs         수리 요청
+    lp.uid             다음 id 번호
+    - 첫 실행(저장값 없음)에만 예시 데이터 사용. 로딩 시 저장값을 덮어쓰지 않음.
+    - 저장 실패(용량 초과) 시 안내 토스트를 띄우고 앱이 깨지지 않게 처리.
+    - 저장된 값은 모두 지우고 예시로 되돌리기: 하단 '데이터·백업' → '예시로 초기화'
+    - JSON 백업 내보내기 / 불러오기 지원.
+
+  [정식 출시 전 안내 — 정직하게 표시]
+    - 결제: 요금제 안내만 표시. 실제 결제는 정식 출시 때 구글 플레이·애플 인앱 결제로 연동 예정.
+    - 서명: 기기 안에서 직접 하는 기록 서명. 세입자 휴대폰으로 전송되거나 서버에 기록되지 않음.
+    - 서버 DB 없음: 데이터는 이 기기에만 저장됨.
+  [v2.6]
+    - 보증금·월세 천 단위 쉼표 표시/입력, KRW↔USD 모달 환산 일치, 직접 입력 감가 항목, 계약 종료 자동 경고,
+      요약 카드 클릭 이동, 퇴거 점검 전 빈 상태 시작 버튼, 법적 안내문 2곳 압축.
+  [v2.7]
+    - 푸터에 개인정보처리방침 링크(./privacy-policy.html · target="_blank" rel="noopener") 추가.
+      (PWA 배포 시 같은 폴더의 privacy-policy.html = 공개 URL https://jlabstudio.github.io/homeseal/privacy-policy.html)
+    - 인앱결제 연동 전까지 유료 요금제(스타터·프로·팀) 잠금 — 버튼 "정식 출시 예정"(EN: Coming soon, disabled),
+      choosePlan·loadState·importBackup에서 유료 plan 차단(무료 3호실 한도 유지).
+    - 잠금 배너 과장 표현 완화: "서명 완료되어 잠겼어요. 서명 후 변경이 감지되는 기록입니다." (EN 동일 취지).
+    - EN 선택 시 $ USD, 한국어 선택 시 ₩ 원 자동 전환(이후 수동 통화 토글은 자유).
+
+  [원본] Muse 공간 'LeaseProof' 서버 버전의 수정·이식용 복사본 — v2.5에서 홈실(HomeSeal)로 브랜드 변경
+  ============================================================
+-->
+<html lang="ko" data-wide>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#1D4ED8" />
+<meta name="description" content="입주·퇴거 사진에 서명과 봉인 지문을 남겨 보증금 분쟁을 막는 증거 기록 앱. 사진과 기록은 이 기기에만 저장됩니다." />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icons/icon-192.png" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="홈실" />
+<link id="favicon" rel="icon" href="data:," />
+<title>홈실 · 입주·퇴거 사진 봉인 (HomeSeal)</title>
+<style>
+  /* ===== 디자인 토큰 ===== */
+  :root{
+    color-scheme:light dark;
+    --bg:#f4f6f9; --surface:#ffffff; --surface-alt:#eef2f7;
+    --text:#14212c; --dim:#556676; --border:#e2e8f0; --border-strong:#cfd9e4;
+    --accent:#173a5e; --accent-strong:#0f2a46; --on-accent:#ffffff;
+    --accent-soft:#eef4fb; --accent-line:#c6d7e9; --accent-ring:rgba(23,58,94,.16);
+    --ok:#0b6b48; --ok-bg:#e2f5ec; --warn:#94570a; --warn-bg:#fdf0d8;
+    --bad:#b9382a; --bad-bg:#fbe9e7; --info-bg:#e7eff8;
+    --slate:#475569; --slate-bg:#eef1f5;
+    --seal:#0b6b48; --seal-bg:#edf8f2; --progress-to:#2f8f83;
+    --radius:16px; --radius-sm:11px;
+    --shadow-sm:0 1px 2px rgba(15,23,42,.05),0 4px 14px -8px rgba(15,23,42,.12);
+    --shadow-md:0 10px 30px -14px rgba(15,23,42,.28);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0c131a; --surface:#151f2a; --surface-alt:#1c2a38;
+      --text:#edf2f7; --dim:#9db0c2; --border:#263646; --border-strong:#34506a;
+      --accent:#7fb0dd; --accent-strong:#a8c9e8; --on-accent:#0b1a29;
+      --accent-soft:#16283b; --accent-line:#33506d; --accent-ring:rgba(127,176,221,.24);
+      --ok:#5fd096; --ok-bg:#11301f; --warn:#e9bb55; --warn-bg:#33280c;
+      --bad:#f08a7d; --bad-bg:#3a1a16; --info-bg:#19304a;
+      --slate:#a9b9ca; --slate-bg:#223140;
+      --seal:#6fd9a0; --seal-bg:#102b1e; --progress-to:#5fd096;
+      --shadow-sm:0 1px 2px rgba(0,0,0,.3),0 6px 18px -10px rgba(0,0,0,.5);
+      --shadow-md:0 14px 36px -16px rgba(0,0,0,.65);
+    }
+  }
+  *{box-sizing:border-box}
+  html{overflow-x:hidden;-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:Pretendard,-apple-system,BlinkMacSystemFont,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+    font-size:15px;line-height:1.55;letter-spacing:-.005em;overflow-x:hidden;
+    -webkit-font-smoothing:antialiased;}
+  ::selection{background:var(--accent);color:var(--on-accent)}
+  button,[role="button"],select,summary,input:not([type="checkbox"],[type="radio"]),.file-btn{min-height:44px}
+  button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;
+    transition:transform .08s ease,background-color .15s ease,border-color .15s ease,box-shadow .15s ease,color .15s ease}
+  button:active{transform:translateY(1px)}
+  button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.file-btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+  input,select,textarea{font:inherit;color:var(--text);background:var(--surface);
+    border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:.6rem .75rem;width:100%;
+    transition:border-color .15s ease,box-shadow .15s ease}
+  input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring);outline:none}
+  input:disabled,select:disabled,textarea:disabled{background:var(--surface-alt);color:var(--dim);opacity:1;border-color:var(--border)}
+  /* 모든 select: 기본 화살표 대신 커스텀 chevron + 오른쪽 여백 38px */
+  select{appearance:none;-webkit-appearance:none;-moz-appearance:none;
+    background-color:var(--surface);
+    background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23556676' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 12px center;background-size:14px 14px;
+    padding-right:38px;cursor:pointer}
+  select:disabled{opacity:.6;background-color:var(--surface-alt)}
+  @media (prefers-color-scheme:dark){
+    select{background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239db0c2' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")}
+  }
+  textarea{resize:vertical}
+  label{font-size:12.5px;font-weight:700;color:var(--dim);display:block;margin-bottom:.35rem;letter-spacing:.01em}
+  img{max-width:100%}
+  h1,h2,h3{letter-spacing:-.02em;line-height:1.3}
+  h2{font-size:19px;font-weight:800;margin:0 0 12px} h3{font-size:16px;font-weight:800;margin:0 0 8px}
+  p{margin:.4rem 0}
+  code{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--surface-alt);padding:.1rem .3rem;border-radius:5px}
+  .wrap{max-width:960px;margin:0 auto;
+    padding:16px 16px calc(44px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));}
+  .tnum{font-variant-numeric:tabular-nums}
+
+  /* ===== 공통 컴포넌트 ===== */
+  .topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .logo{display:flex;align-items:center;gap:8px;font-size:21px;font-weight:800;letter-spacing:-.035em;line-height:1.1;min-width:0}
+  .logo-text{min-width:0}
+  .brand-icon{width:34px;height:34px;border-radius:9px;display:block;flex:0 0 auto;box-shadow:0 2px 6px rgba(29,78,216,.28)}
+  .logo span{color:var(--dim);font-weight:600;font-size:12.5px;margin-left:6px;letter-spacing:0}
+  .spacer{flex:1}
+  .chip-btn{background:var(--surface);border:1px solid var(--border-strong);color:var(--text);
+    border-radius:999px;padding:0 .7rem;font-weight:700;font-size:12.5px;line-height:1}
+  .chip-btn.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+  .seg{display:inline-flex;align-items:center;background:var(--surface-alt);border:1px solid var(--border);
+    border-radius:999px;padding:2px;gap:2px}
+  .seg .chip-btn{background:transparent;border-color:transparent;color:var(--dim);padding:0 .62rem}
+  .seg .chip-btn.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent);box-shadow:none}
+  @media(max-width:430px){.logo span{display:block;margin-left:0;font-size:11.5px;margin-top:1px}}
+  .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:16px;padding:4px;
+    background:var(--surface-alt);border:1px solid var(--border);border-radius:14px}
+  .nav button{background:transparent;border:0;border-radius:10px;padding:.5rem .4rem;font-weight:700;font-size:14.5px;
+    color:var(--dim);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nav button.on{background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-sm)}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:16px;margin-bottom:14px;min-width:0;box-shadow:var(--shadow-sm)}
+  .btn{background:var(--accent);color:var(--on-accent);border:0;border-radius:12px;
+    padding:.68rem 1.05rem;font-weight:700;font-size:14.5px;display:inline-flex;align-items:center;justify-content:center;
+    gap:6px;text-align:center;box-shadow:0 1px 2px rgba(15,23,42,.12)}
+  .btn.sub{background:var(--surface-alt);color:var(--text);border:1px solid var(--border-strong);box-shadow:none}
+  .btn.danger{background:var(--bad-bg);color:var(--bad);border:1px solid var(--bad);box-shadow:none}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .grid{display:grid;gap:14px}
+  .grid > *{min-width:0}
+  .grid.cols2{grid-template-columns:1fr}
+  .grid.cols3{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .grid.cols3 .card{padding:12px 11px}
+  @media(min-width:700px){.grid.cols2{grid-template-columns:1fr 1fr}}
+  /* 점검 정보: 모바일 2열 + 점검일은 한 줄 전체(날짜 입력 잘림 방지) */
+  .grid.insp-meta{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid.insp-meta .field-date{grid-column:1/-1}
+  input[type="date"]{min-width:0}
+  @media(min-width:700px){
+    .grid.insp-meta{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .grid.insp-meta .field-date{grid-column:auto}
+  }
+  .badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;line-height:1.35;
+    border-radius:999px;padding:.2rem .6rem;white-space:nowrap;letter-spacing:0}
+  .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none;opacity:.85}
+  .badge.ok{background:var(--ok-bg);color:var(--ok)}
+  .badge.warn{background:var(--warn-bg);color:var(--warn)}
+  .badge.bad{background:var(--bad-bg);color:var(--bad)}
+  .badge.info{background:var(--info-bg);color:var(--accent)}
+  .badge.dim{background:var(--slate-bg);color:var(--slate)}
+  .badge.rec{background:var(--accent);color:var(--on-accent)}
+  .badge.rec::before{display:none}
+  .dim{color:var(--dim)} .small{font-size:13px}
+  .stat-num{font-size:27px;font-weight:800;line-height:1.05;letter-spacing:-.03em;margin-top:2px}
+  @media(max-width:380px){.stat-num{font-size:22px}}
+  .stat-card{appearance:none;-webkit-appearance:none;font:inherit;color:inherit;text-align:left;width:100%;display:block;cursor:pointer}
+  .stat-card:hover{border-color:var(--accent-line)}
+  .stat-card.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring)}
+  .unit-badges{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+  .unit-cover{width:100%;height:150px;object-fit:cover;border-radius:12px;background:var(--surface-alt);display:block}
+  .photo{width:100%;height:170px;object-fit:cover;border-radius:12px;background:var(--surface-alt);display:block}
+  .photo.placeholder,.unit-cover.placeholder{display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px;border:1px dashed var(--border-strong)}
+  .field{margin-bottom:12px}
+  .modal-bg{position:fixed;inset:0;background:rgba(8,15,23,.5);z-index:50;
+    display:flex;align-items:flex-end;justify-content:center}
+  @media(min-width:640px){.modal-bg{align-items:center;padding:16px}}
+  .modal{background:var(--surface);color:var(--text);width:100%;max-width:560px;
+    max-height:92vh;max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;
+    border-radius:22px 22px 0 0;padding:16px 18px;box-shadow:var(--shadow-md);
+    padding-bottom:calc(16px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+  .modal h2{margin:0 0 12px}
+  .modal .field{margin-bottom:10px}
+  .modal .field label{margin-bottom:.25rem}
+  .modal-actions{display:grid;grid-template-columns:2fr 1fr;gap:10px;align-items:stretch}
+  .modal-actions .btn{width:100%}
+  @media(min-width:640px){.modal{border-radius:20px}}
+  canvas.sign{width:100%;height:180px;background:#fff;border:1.5px dashed var(--accent-line);
+    border-radius:12px;touch-action:none;display:block}
+  .sig-img{height:72px;max-width:100%;background:#fff;border:1px solid var(--border);
+    border-radius:10px;display:block;margin-top:10px}
+  table{width:100%;border-collapse:collapse}
+  td,th{padding:.55rem .4rem;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+  th{font-size:12.5px;font-weight:700;color:var(--dim);letter-spacing:.01em}
+  tr:last-child td{border-bottom:0}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);
+    bottom:calc(20px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+    background:var(--text);color:var(--bg);padding:.72rem 1.15rem;border-radius:14px;
+    font-weight:700;font-size:14px;z-index:99;box-shadow:0 10px 30px rgba(0,0,0,.28);
+    max-width:calc(100vw - 32px);text-align:center;animation:toastIn .16s ease-out}
+  @keyframes toastIn{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+  .foot{margin-top:28px;padding-top:14px;border-top:1px solid var(--border)}
+  .foot details.more summary{font-weight:700;color:var(--dim);font-size:13.5px;
+    display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;min-height:44px}
+  .foot details.more summary::-webkit-details-marker{display:none}
+  .foot details.more summary::before{content:"▸";font-size:12px}
+  .foot details.more[open] summary::before{content:"▾"}
+  .file-btn{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+    margin:0;font-size:15px;font-weight:700;color:var(--text)}
+
+  /* ===== 진행률 ===== */
+  .progress-card{padding:13px 16px}
+  .progress-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+  .progress-top .label{font-size:12.5px;font-weight:700;color:var(--dim)}
+  .progress-top .value{font-size:12.5px;font-weight:700}
+  .progress{height:8px;border-radius:999px;background:var(--surface-alt);overflow:hidden;box-shadow:inset 0 0 0 1px var(--border)}
+  .progress > span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--progress-to));transition:width .25s ease}
+
+  /* ===== 비교 · 커튼 슬라이더 ===== */
+  .cmp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+  .cmp-cell{min-width:0}
+  .cmp-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .cmp-chip{display:inline-flex;align-items:center;border-radius:999px;padding:.2rem .62rem;font-size:12px;font-weight:800;
+    background:var(--accent-soft);color:var(--accent-strong);border:1px solid var(--accent-line);white-space:nowrap}
+  .date-pill{display:inline-block;font-size:11px;font-weight:700;color:var(--dim);background:var(--surface-alt);
+    border-radius:999px;padding:.02rem .45rem;margin-left:2px}
+  .curtain{position:relative;height:200px;border-radius:12px;overflow:hidden;background:var(--surface-alt);margin:10px 0 6px}
+  .curtain:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+  .curtain img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;border-radius:0}
+  .curtain-line{position:absolute;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.3);pointer-events:none}
+  .curtain-knob{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:34px;height:34px;border-radius:50%;
+    background:#fff;color:#14212c;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;
+    box-shadow:0 2px 10px rgba(0,0,0,.3)}
+  .curtain-tag{position:absolute;top:8px;font-size:11px;font-weight:800;padding:.15rem .5rem;border-radius:999px;
+    background:rgba(10,18,26,.68);color:#fff;pointer-events:none}
+  .curtain-tag.left{left:8px} .curtain-tag.right{right:8px}
+  .curtain input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;
+    cursor:ew-resize;min-height:0;background:transparent}
+
+  /* ===== 요금제 ===== */
+  .plans-head{margin-bottom:14px}
+  .plans-head p{margin:0}
+  .plans-grid{display:grid;grid-template-columns:1fr;gap:12px}
+  @media(min-width:420px){.plans-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(min-width:900px){.plans-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+  .plan-card{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);
+    border-radius:var(--radius);padding:16px;min-width:0;box-shadow:var(--shadow-sm)}
+  .plan-card.rec{border-color:var(--accent-line);background:linear-gradient(180deg,var(--accent-soft) 0%,var(--surface) 62%)}
+  .plan-card.current{border:1.5px solid var(--accent);box-shadow:0 0 0 3px var(--accent-ring),var(--shadow-sm)}
+  .plan-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;min-height:24px}
+  .plan-name{font-size:15px;font-weight:800;margin:0;letter-spacing:-.01em}
+  .plan-price{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;margin:12px 0 2px}
+  .plan-amount{font-size:clamp(21px,5.6vw,28px);font-weight:800;letter-spacing:-.03em;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .plan-per{font-size:13px;font-weight:600;color:var(--dim)}
+  .plan-limit{font-size:13px;margin:0 0 4px}
+  .plan-video{font-size:12.5px;font-weight:700;line-height:1.4;margin:0 0 14px;color:var(--accent-strong)}
+  .plan-video.dim{font-weight:600;color:var(--dim)}
+  .plan-cta{width:100%;margin-top:auto}
+
+  /* ===== 증거 봉인 · 정산 영수증 ===== */
+  .seal{display:flex;justify-content:center;margin:14px 0 6px}
+  .seal-ring{display:block;padding:4px;border-radius:16px;border:2px solid var(--seal);background:var(--seal-bg)}
+  .seal-ring.bad{border-color:var(--bad);background:var(--bad-bg)}
+  .seal-ring.bad .seal-inner{border-color:var(--bad)}
+  .seal-ring.bad .seal-top,.seal-ring.bad .seal-title{color:var(--bad)}
+  .seal-inner{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 20px;border-radius:11px;
+    border:1px dashed var(--seal);text-align:center}
+  .seal-top{font-size:10.5px;font-weight:800;letter-spacing:.14em;color:var(--seal)}
+  .seal-icon{width:26px;height:26px;border-radius:7px;display:block;margin:0 0 2px}
+  .seal-title{font-size:17px;font-weight:800;letter-spacing:-.01em;color:var(--seal)}
+  .seal-fp{font-size:12.5px;font-weight:700;color:var(--text)}
+  .seal-fp strong{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px;letter-spacing:.08em}
+  .seal-at{font-size:11.5px;color:var(--dim)}
+  .seal-ref{font-size:10.5px;color:var(--dim);line-height:1.3;max-width:260px}
+  .seal-broken{margin:8px 0 0;text-align:center;color:var(--bad);font-weight:800}
+  .photo-scan-note{font-size:10.5px;color:var(--dim);margin-top:3px;line-height:1.35}
+  .dep-legal{margin-top:6px;line-height:1.4}
+  .receipt{padding:0;overflow:hidden}
+  .receipt-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:12px 16px;
+    background:var(--accent-soft);border-bottom:1px solid var(--border)}
+  .receipt-label{font-size:13px;font-weight:800;color:var(--accent-strong);letter-spacing:.01em}
+  .receipt-sub{font-size:12.5px;font-weight:700;color:var(--dim)}
+  .receipt-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;
+    border-bottom:1px dashed var(--border);font-size:14px}
+  .receipt-row .chip-btn{min-width:44px;padding:0;font-size:12px;margin-left:4px}
+  .receipt-total{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:14px 16px;background:var(--ok-bg);color:var(--ok);font-size:15px;font-weight:800}
+  .receipt-total.over{background:var(--bad-bg);color:var(--bad)}
+  .receipt-total strong{font-size:21px;font-weight:800;letter-spacing:-.02em}
+
+  /* ===== 사진 메타 배지 · 진위 점검 · 신뢰도 ===== */
+  .photo-meta{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+  .photo-meta .badge{font-size:10.5px;padding:.14rem .5rem}
+  .msg-box{width:100%;min-height:190px;font-size:13px;line-height:1.6;border-radius:12px;background:var(--surface-alt);
+    border:1px solid var(--border);padding:12px 13px;color:var(--text);white-space:pre-wrap;resize:vertical;
+    user-select:text;-webkit-user-select:text}
+  details.tools{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:0 16px;margin-bottom:14px;box-shadow:var(--shadow-sm)}
+  details.tools > summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:50px;
+    font-weight:800;font-size:14.5px;cursor:pointer;list-style:none}
+  details.tools > summary::-webkit-details-marker{display:none}
+  details.tools > summary::after{content:"▾";color:var(--dim);font-size:12px}
+  details.tools[open] > summary{border-bottom:1px solid var(--border);margin-bottom:12px}
+  details.tools .tool-body{padding-bottom:16px}
+  .doc-result{margin-top:10px}
+  .integrity-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13.5px}
+  .integrity-list li{display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap}
+  .integrity.ok{border-color:var(--ok-bg)}
+  .quick-preview{margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-alt)}
+  .quick-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13.5px}
+  .quick-list li{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .dep-result{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:12px;background:var(--surface-alt);
+    border:1px solid var(--border);margin:4px 0 12px;font-size:13px}
+  .dep-result strong{font-size:21px;font-weight:800;letter-spacing:-.02em}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  @media print{.nav,.topbar,.foot,.no-print{display:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+"use strict";
+/* ============================================================
+   홈실 (HomeSeal) 단일 파일 앱 로직
+   ============================================================ */
+var BRAND_ICON="data:image/png;base64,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"; /* 96x96 rounded-square Royal Blue 공식 아이콘 (PNG data URI) */
+(function(){ try{ var __fl=document.getElementById("favicon"); if(__fl && typeof __fl.setAttribute==="function") __fl.setAttribute("href",BRAND_ICON); }catch(e){} })();
+
+/* ---------- 1) 문구 사전 (한국어 기본 / EN 토글) ---------- */
+var STRINGS = {
+  ko:{brand:"홈실",brandFull:"홈실 (HomeSeal)",tagline:"입주·퇴거 증거",units:"호실",repairs:"수리 요청",plans:"요금제",
+    statUnits:"전체 호실",statAwait:"서명 대기",statRepairs:"열린 수리",statMoveOut:"퇴거 진행 중",
+    nextTasks:"다음 할 일",noTasks:"지금 처리할 일이 없어요.",
+    yourUnits:"내 호실",addUnit:"＋ 호실 추가",addUnitTitle:"호실 추가",editUnitTitle:"호실 수정",searchPh:"호실·주소·세입자 검색",
+    noResult:"검색 결과가 없어요.",noAwaitUnits:"서명 대기 중인 호실이 없어요.",awaitFilter:"서명 대기 호실만 보는 중",showAll:"전체 보기",
+    noUnits:"아직 등록한 호실이 없어요. ＋ 호실 추가로 시작해 보세요.",
+    vacant:"공실",occupied:"입주 중",movingOut:"퇴거 예정",tenant:"세입자",noTenant:"세입자 없음",
+    leaseEnds:"계약 종료",deposit:"보증금",rent:"월세",open:"열기",back:"← 뒤로",edit:"수정",
+    moveIn:"입주 점검",moveOut:"퇴거 점검",compare:"입주 ↔ 퇴거 비교",
+    depositReport:"보증금 정산·보고서",draft:"작성 중",awaiting:"서명 대기",signed:"서명 완료·잠김",
+    rooms:"방별 기록",condition:"상태",good:"양호",fair:"보통",damaged:"파손",needsRepair:"수리 필요",
+    memo:"메모",memoPh:"기존 흠집·자국을 적어두면 나중에 공제 분쟁을 막아요",
+    addPhoto:"사진 추가",addRoom:"＋ 방 추가",deletePhoto:"사진 삭제",noPhoto:"사진 없음",
+    roomName:"방 이름",roomPh:"예: 안방",roomLiving:"거실",roomKitchen:"주방",roomBath:"욕실",
+    meters:"계량기",electric:"전기",water:"수도",gas:"가스",
+    inspector:"점검자",inspDate:"점검일",notes:"비고 (열쇠 인계 등)",
+    sendSign:"서명 요청 (기기 내 기록 서명)",previewTenant:"세입자 서명 화면 열기",
+    lockedBanner:"서명 완료되어 잠겼어요. 서명 후 변경이 감지되는 기록입니다.",
+    signedBy:"서명자",objection:"세입자 이의 메모",
+    tenantTitle:"확인하고 서명해 주세요",
+    tenantIntro:"집주인이 기록한 집 상태예요. 방마다 사진과 메모를 확인하고, 틀린 부분이 있으면 서명 전에 알려주세요.",
+    agree:"위 사진과 상태 기록을 확인했고, 점검일 기준 집 상태와 같음에 동의합니다.",
+    yourName:"이름 (실명)",signHere:"손가락이나 마우스로 서명하세요",clear:"지우기",
+    signLock:"서명하고 기록 잠그기",nameReq:"이름을 입력해 주세요.",signReq:"서명란에 서명해 주세요.",
+    previewSignNote:"이 기기 안에서 직접 서명하는 기록 서명이에요 — 세입자 휴대폰으로 전송되거나 서버에 기록되지 않아요.",
+    sigPreviewBadge:"기기 내 기록 서명",
+    signNotRequested:"아직 서명 요청 전이에요. 집주인이 서명을 요청한 뒤에 서명할 수 있어요.",alreadySigned:"이미 서명 완료되어 잠긴 점검이에요.",
+    sealTop:"SIGNED & SEALED",sealTitle:"봉인 완료",sealFp:"기록 지문",
+    sealRefLabel:"참고용 기록 확인값 (공증·공인전자서명 아님)",sealLegal:"앱 내 로컬 기록이며 서버 시각 인증(TSA)·법적 공증·공인전자서명 효력이 없습니다.",
+    sealBrokenShort:"봉인 후 변경 감지 — 서명 완료 시점의 기록과 지금 기록이 달라졌어요",
+    sealBrokenTitle:"⚠️ 봉인 후 변경 감지",sealBrokenTop:"SEAL BROKEN",sealFpNone:"없음",
+    progressLabel:"사진 기록 진행률",progressDone:"완료",
+    curtainHint:"사진을 좌우로 밀어 입주 ↔ 퇴거를 비교해 보세요",
+    receiptLabel:"보증금 정산 요약",receiptDeduct:"공제 합계",receiptExtra:"추가 부담액",
+    msgTitle:"입주·퇴거 확인 안내 문자",
+    msgNote:"기록 지문·점검일·계량기·손상 항목을 인용한 사실 중심의 안내 문구예요. 보내기 전에 꼭 확인해 주세요.",
+    msgLegal:"※ 앱 내 로컬 기록이며 서버 시각 인증(TSA)·법적 공증·공인전자서명 효력이 없습니다.",msgExtraLabel:"추가 부담액",
+    msgGreeting:function(tenant,unit){return "안녕하세요"+(tenant?" "+tenant+"님":"")+". "+unit+"의 입주·퇴거 점검 기록을 정리해 보내드립니다.";},
+    msgSealedLine:function(kind,date,fp,at){return kind+" "+date+" · 봉인 완료 (기록 지문 "+fp+" · "+at+")";},
+    msgBrokenLine:function(kind,date,fp,at){return "⚠️ 봉인 후 변경 감지 — "+kind+" "+date+" · 서명 후 기록이 달라졌어요 (저장된 기록 지문 "+fp+" · "+at+")";},
+    msgDraftNote:"서명 완료 전 초안 기준",msgDraftLine:function(date,fp){return "점검 초안 "+date+" (서명 전 · 기록 지문 "+fp+")";},
+    msgMetersLabel:"입주 → 퇴거 계량기",msgDamageLabel:"손상·파손 항목",msgDedLabel:"공제 합계",msgRefundLabel:"돌려드릴 보증금",
+    msgNoDamage:"손상으로 표시된 항목 없음",msgFooter:"궁금한 점 있으면 편하게 말씀해 주세요. 감사합니다.",
+    msgCopy:"문구 복사",msgCopied:"문구를 복사했어요",msgCopyFail:"복사할 수 없어요. 문구를 길게 눌러 직접 복사해 주세요.",
+    depTitle:"감가상각·공정 공제 계산기",depNote:"참고용 기준표 · 계약/법령에 따라 상이",
+    depLegal:"※ 참고용 기준표이며 법률 자문이 아닙니다. 실제 공제·분쟁 해결을 보장하지 않으니 계약서와 관할 법령을 확인하세요. 정상 마모는 원칙적으로 공제 대상이 아닙니다.",
+    depCategory:"항목",depCost:"원래 수리비 (₩)",depUsed:"사용 연수",depLife:"표준 수명(년 · 수정 가능)",
+    depExample:"예: 벽지 5년 중 3년 사용 후 파손 → 남은 2년치 기준",
+    depCustomName:"항목명 직접 입력",depCustomPh:"예: 싱크대 교체",depCustomDefault:"직접 입력 항목",
+    depFair:"예상 공제액",depExplain:function(used,life){return "사용 "+used+"년 / 표준 수명 "+life+"년 → 남은 수명 비율로 계산한 참고 금액";},
+    depAdd:"공제 항목으로 추가",depZero:"계산된 공제액이 0원이라 추가할 수 없어요.",depAdded:"공제 항목에 추가했어요",
+    pbGenuine:function(d){return "촬영 메타데이터 있음 (위조 가능)"+(d?" ("+d+")":"");},pbEdited:"편집/AI 흔적 감지",pbExifDiff:"원본·수정 시각 불일치 (EXIF)",pbUnsupported:"HEIC/WebP — 이 형식은 메타데이터 미점검",
+    pbMismatch:function(d){return "촬영일 불일치 주의"+(d?" ("+d+")":"");},pbSuspect:"캡처·웹 이미지 의심",
+    pbNoMeta:"메타데이터 없음 (캡처·재전송·AI 의심)",pbSample:"샘플 일러스트",
+    photoNote:"※ 메타데이터가 제거된 AI 사진은 단말기만으로 100% 확정이 어려우며, 의심 시 현장 재촬영을 권장합니다.",
+    photoScanNote:"※ 메타데이터 이상 신호 점검이며, 없거나 지워진 파일은 확정할 수 없습니다.",
+    docTitle:"서류·사진 진위 점검 (메타데이터)",docIntro:"계약서·영수증·견적서(PDF)나 사진(JPG·PNG)의 메타데이터를 이 기기 안에서만 빠르게 확인해요. 파일은 외부로 전송되지 않아요.",
+    docPick:"📄 서류·사진 파일 점검",docNote:"※ 메타데이터가 제거된 문서는 100% 확정이 어려우며, 의심 시 원본 재발급·실물 확인을 권장합니다.",
+    docModified:"작성 후 수정 흔적 감지",docEditor:"편집 도구 생성 주의",docAI:"AI 생성·편집 흔적 감지",docClean:"이상 신호 없음 (확정 아님)",docUnknown:"문서 형식 확인 불가",
+    integrityTitle:"신뢰도·이상치 점검",integrityOk:"이상 없음",integrityIssues:function(n){return "확인 필요 "+n+"건";},
+    integrityPassNote:"계량기 역전·중복 사진·과다 공제·메타데이터 경고·봉인 불일치가 발견되지 않았어요.",
+    flagWord:"주의",chkMeterReversal:function(name,a,b){return name+" 계량기 역전 ("+a+" → "+b+")";},
+    chkDupPhoto:function(n){return "중복 사진 의심 "+n+"장 (같은 사진이 다른 방·점검에 재사용)";},
+    chkDedOver:function(total,dep){return "과다 공제 주의 — 공제 합계 "+money(total)+" > 보증금 "+money(dep);},
+    chkDedHigh:function(pct){return "과다 공제 주의 — 공제 합계가 보증금의 "+pct+"%예요";},
+    chkDepOvercharge:function(amount,fair){return "과다 공제 주의 — 감가상각 기준액 "+money(fair)+"보다 큰 공제 "+money(amount);},
+    chkMetaWarn:function(n,total){return "사진 메타데이터 경고 "+n+"장 / 전체 "+total+"장 — 사진 배지 확인";},
+    chkDocWarn:"점검한 서류에서 수정·편집·AI 흔적 신호가 있었어요",
+    chkSealBroken:function(n){return "봉인 후 변경 감지 "+n+"건 — 서명 후 기록이 달라졌어요";},sealVerified:"봉인 일치 — 서명 후 기록이 그대로예요",
+    quickTitle:"한 줄 메모 → 자동 입력",quickHint:"방 이름·상태·계량기를 한 줄로 적으면 나눠서 미리 보여 드려요.",
+    quickPh:"예: 싱크대 문짝 긁힘, 수도 1423, 전기 3201, 보일러 멀쩡",quickPreviewBtn:"자동 입력 미리보기",
+    quickPreviewTitle:"자동 입력 미리보기",quickConfirmNote:"아직 저장 안 됨 — 확인 후 적용하세요",
+    quickIssue:"손상",quickOk:"양호",quickNoteLabel:"메모",quickApply:"자동 입력 적용",quickNothing:"인식된 항목이 없어요. 방 이름·계량기 이름을 넣어 다시 적어 보세요.",
+    quickEmpty:"한 줄 메모를 먼저 입력해 주세요.",quickApplied:"한 줄 메모를 자동 입력했어요",draftOnly:"작성 중인 점검에서만 바꿀 수 있어요.",
+    compareTitle:"입주 vs 퇴거 비교",compareHelp:"같은 방을 나란히 비교해요. 보증금 공제는 이 차이에서만 나와야 합니다.",
+    compareNoMoveOut:"아직 퇴거 점검 전이에요!",compareNoMoveOutHint:"입주 점검 기록은 그대로 있어요. 퇴거 점검을 시작하면 같은 방을 나란히 비교할 수 있어요.",startMoveOutBtn:"퇴거 점검 시작하기",
+    compareNoMoveIn:"아직 입주 점검 전이에요!",compareNoMoveInHint:"입주 점검을 시작하면 퇴거 때 같은 방과 비교할 수 있어요.",startMoveInBtn:"입주 점검 시작하기",
+    deductions:"공제 항목",addDeduction:"＋ 공제 추가",dedLabel:"항목 (예: 벽지 파손 수리)",dedAmount:"금액",
+    refund:"돌려줄 보증금",downloadReport:"보고서 다운로드 (.html)",
+    reportSaved:"보고서를 다운로드했어요.",
+    repairTitle:"수리 요청",addRepair:"＋ 수리 요청 추가",repairPh:"예: 주방 수도꼭지 누수",
+    done:"완료 처리",open2:"진행 중",doneBadge:"완료",
+    plansTitle:"요금제",perMonth:"/월",free:"무료",current:"현재 요금제",choose:"이 요금제 선택",recommended:"추천",
+    planComingSoon:"정식 출시 예정",planComingSoonToast:"정식 출시 후 구글 플레이·애플 인앱 결제로 이용할 수 있어요.",
+    planVideoFree:"사진 전용 (영상 미포함)",planVideoPaid:"30초 짧은 영상 포함 (정식 서버 출시 예정)",
+    samplePay:"정식 출시 전 안내 — 실제 결제는 구글 플레이·애플 인앱 결제로 연동됩니다.",
+    planFxNote:"※ 원화 표시가는 참고가이며, 해외 USD($19/$49/$99) 결제 시 환율에 따라 달라질 수 있습니다.",
+    unitsLimit:function(n){return n===Infinity?"호실 무제한":"호실 "+n+"개까지";},
+    limitReached:"무료 요금제는 호실 3개까지예요. 요금제를 올리면 더 추가할 수 있어요.",
+    unitName:"호실 이름",address:"주소",tenantName:"세입자 이름",leaseEnd:"계약 종료일",
+    status:"상태",save:"저장",cancel:"취소",deleteUnit:"호실 삭제",confirm:"확인",
+    taskSign:"세입자 서명 받기",taskRepair:"수리 요청 처리",taskMoveOut:"퇴거 점검 마무리",taskMoveIn:"입주 점검 시작",
+    leaseExpired:"계약 만료됨",leaseToday:"오늘 계약 마감",leaseDaysLeft:function(n){return "계약 종료 "+n+"일 전";},
+    taskLeaseExpired:"계약 만료 — 퇴거 점검·정산 확인",taskLeaseToday:"오늘 계약 마감 — 퇴거 점검 마무리",taskLeaseSoon:function(n){return "계약 종료 "+n+"일 전 — 퇴거 점검 준비";},
+    saved:"저장됐어요",
+    fxHintNow:function(w){return "입력 기준 ≈ "+w+" (기준 환율 1 USD = ₩1,350)";},
+    fxHintSaved:function(w){return "저장된 원화 기준 "+w+" (화면은 $ USD 환산 표시 · 바꾸지 않으면 원래 값 유지)";},
+    localNote:"기기 안에만 저장 (서버 전송 없음) · 이 기기에 자동 저장돼요",privacyLink:"개인정보처리방침",
+    dataTitle:"데이터·백업",exportBackup:"백업 내보내기",importBackup:"백업 불러오기",
+    importConfirm:"현재 데이터를 이 백업 파일의 내용으로 바꿀까요?",importDone:"백업을 불러왔어요",
+    importBad:"올바른 홈실 백업 파일이 아니에요.",exported:"백업 파일을 내려받았어요",
+    backupWarn:"※ 백업 파일에는 사진·서명·주소 등 개인정보가 평문으로 포함됩니다. 안전한 곳에 보관하세요.",
+    resetData:"예시로 초기화",resetConfirm:"저장된 호실·점검·사진·서명·공제·수리를 모두 지우고 예시 데이터로 되돌릴까요? 이 작업은 되돌릴 수 없어요.",
+    resetDone:"예시 데이터로 초기화했어요",
+    startEmpty:"예시 호실 지우고 내 집부터 시작",startEmptyConfirm:"예시 호실 3채와 예시 점검·사진·공제·수리 기록을 모두 지우고 빈 상태(호실 0개)로 시작할까요? 이 작업은 되돌릴 수 없어요.",startEmptyDone:"예시 호실을 지웠어요. ＋ 호실 추가로 내 집부터 등록해 보세요.",
+    saveFail:"저장 공간이 부족해 이 변경은 저장되지 않았어요.",photoFail:"사진을 읽을 수 없어 추가하지 못했어요.",
+    awaitingBanner:"서명 요청 중이라 잠겼어요. 수정하려면 요청을 취소한 뒤 다시 편집하세요.",
+    awaitingBanner2:"서명 요청 중이라 사진·메모·계량기를 바꿀 수 없어요.",
+    cancelRequest:"요청 취소 후 수정",cancelRequested:"서명 요청을 취소했어요. 이제 수정할 수 있어요.",
+    requestedAt:"서명 요청 시각",hashLabel:"원본 해시 (SHA-256)",
+    historyLabel:"수정 이력",histCreated:"작성 시작",histEdited:"내용 수정",histRequested:"서명 요청",histCanceled:"서명 요청 취소",histSigned:"서명 완료·잠금",
+    worsened:"악화",improved:"개선",unchanged:"동일",meterDelta:"계량기 사용량 (퇴거 − 입주)",meterIn:"입주",meterOut:"퇴거",meterUse:"사용량",noValue:"—",
+    negDeduction:"공제 금액은 0원 이상으로 입력해 주세요.",
+    planDowngrade:function(name,cur,lim){return "현재 호실이 "+cur+"개라 "+name+" 플랜(호실 "+lim+"개까지)으로 바꿀 수 없어요. 호실을 "+(cur-lim)+"개 정리한 뒤에 바꿔 주세요.";},
+    reportHash:"원본 해시",reportMeters:"계량기",reportPhotos:"사진",reportHistory:"수정 이력"},
+  en:{brand:"HomeSeal",brandFull:"HomeSeal",tagline:"Move-in & move-out evidence",units:"Units",repairs:"Repairs",plans:"Plans",
+    statUnits:"Units",statAwait:"Awaiting signature",statRepairs:"Open repairs",statMoveOut:"Move-outs",
+    nextTasks:"Next tasks",noTasks:"All caught up.",
+    yourUnits:"Your units",addUnit:"＋ Add unit",addUnitTitle:"Add Unit",editUnitTitle:"Edit Unit",searchPh:"Search units, address, tenant",
+    noResult:"No matching units.",noAwaitUnits:"No units are awaiting a signature.",awaitFilter:"Showing units awaiting signature",showAll:"Show all",
+    noUnits:"No units yet. Tap ＋ Add unit to start.",
+    vacant:"Vacant",occupied:"Occupied",movingOut:"Moving out",tenant:"Tenant",noTenant:"No tenant yet",
+    leaseEnds:"Lease ends",deposit:"Deposit",rent:"Rent / mo",open:"Open",back:"← Back",edit:"Edit",
+    moveIn:"Move-in",moveOut:"Move-out",compare:"Compare move-in vs move-out",
+    depositReport:"Deposit & report",draft:"Draft",awaiting:"Awaiting signature",signed:"Signed & locked",
+    rooms:"Rooms",condition:"Condition",good:"Good",fair:"Fair",damaged:"Damaged",needsRepair:"Needs repair",
+    memo:"Memo",memoPh:"Note existing marks so they are not charged later",
+    addPhoto:"Add photo",addRoom:"＋ Add room",deletePhoto:"Delete photo",noPhoto:"No photo",
+    roomName:"Room name",roomPh:"e.g. Bedroom",roomLiving:"Living room",roomKitchen:"Kitchen",roomBath:"Bathroom",
+    meters:"Meter readings",electric:"Electricity",water:"Water",gas:"Gas",
+    inspector:"Inspected by",inspDate:"Inspection date",notes:"Notes (keys handed over, etc.)",
+    sendSign:"Request signature (on-device record signature)",previewTenant:"Open tenant signing screen",
+    lockedBanner:"Locked after signing. Any later changes to this record are detected.",
+    signedBy:"Signed by",objection:"Tenant objection memo",
+    tenantTitle:"Please review and sign",
+    tenantIntro:"Your landlord recorded the condition of your home. Check each room and photo before signing.",
+    agree:"I confirm I reviewed the photos and notes and agree they show the state of the unit on the inspection date.",
+    yourName:"Your full name",signHere:"Sign with your finger or mouse",clear:"Clear",
+    signLock:"Sign and lock record",nameReq:"Please type your full name.",signReq:"Please draw your signature.",
+    previewSignNote:"This is an on-device record signature — nothing is sent to the tenant's phone or saved on a server.",
+    sigPreviewBadge:"On-device record signature",
+    signNotRequested:"Signature has not been requested yet. The landlord needs to request it first.",alreadySigned:"This inspection is already signed and locked.",
+    sealTop:"SIGNED & SEALED",sealTitle:"Sealed record",sealFp:"Fingerprint",
+    sealRefLabel:"Local reference check value (not notarized or qualified e-signed)",sealLegal:"Stored locally in the app only — no server time authentication (TSA), legal notarization or qualified e-signature.",
+    sealBrokenShort:"Change after sealing detected — the record differs from the signed state",
+    sealBrokenTitle:"⚠️ Change after sealing detected",sealBrokenTop:"SEAL BROKEN",sealFpNone:"None",
+    progressLabel:"Photo coverage",progressDone:"Done",
+    curtainHint:"Drag left or right to compare move-in ↔ move-out",
+    receiptLabel:"Deposit settlement summary",receiptDeduct:"Total deductions",receiptExtra:"Additional amount owed",
+    msgTitle:"Move-in & move-out confirmation note",
+    msgNote:"A factual note citing the record fingerprint, inspection dates, meters and wear/damage items. Please review before sending.",
+    msgLegal:"※ Stored locally in the app only — no server time authentication (TSA), legal notarization or qualified e-signature.",msgExtraLabel:"Additional amount owed",
+    msgGreeting:function(tenant,unit){return "Hi"+(tenant?" "+tenant:"")+", here is a summary of the move-in/move-out inspection record for "+unit+".";},
+    msgSealedLine:function(kind,date,fp,at){return kind+" "+date+" · Sealed (fingerprint "+fp+" · "+at+")";},
+    msgBrokenLine:function(kind,date,fp,at){return "⚠️ Change after sealing detected — "+kind+" "+date+" · the record differs from the signed state (saved fingerprint "+fp+" · "+at+")";},
+    msgDraftNote:"Pre-signature draft",msgDraftLine:function(date,fp){return "Inspection draft "+date+" (unsigned · fingerprint "+fp+")";},
+    msgMetersLabel:"Meters move-in → move-out",msgDamageLabel:"Wear / damage items",msgDedLabel:"Total deductions",msgRefundLabel:"Deposit to refund",
+    msgNoDamage:"No wear or damage marked",msgFooter:"Let me know if you have any questions. Thank you.",
+    msgCopy:"Copy message",msgCopied:"Message copied",msgCopyFail:"Could not copy. Long-press the message to copy it manually.",
+    depTitle:"Depreciation & fair deduction calculator",depNote:"Reference table only · contracts and law may differ",
+    depLegal:"※ Reference table only, not legal advice. It does not guarantee actual deductions or dispute outcomes; check your lease and applicable law. Normal wear and tear is generally not chargeable.",
+    depCategory:"Item",depCost:"Original repair cost (₩)",depUsed:"Years used",depLife:"Standard lifespan (years, editable)",
+    depExample:"e.g. wallpaper 5-yr life, damaged after 3 yrs → estimate for the remaining 2 yrs",
+    depCustomName:"Custom item name",depCustomPh:"e.g. Sink replacement",depCustomDefault:"Custom item",
+    depFair:"Fair deduction estimate",depExplain:function(used,life){return "Used "+used+" yr of "+life+" yr standard lifespan → illustrative amount by remaining-life ratio";},
+    depAdd:"Add as a deduction item",depZero:"The calculated deduction is 0, so nothing to add.",depAdded:"Added to deduction items",
+    pbGenuine:function(d){return "Capture metadata present (can be forged)"+(d?" ("+d+")":"");},pbEdited:"Edit/AI trace detected",pbExifDiff:"Original/modified EXIF time mismatch",pbUnsupported:"HEIC/WebP — metadata not scanned in this format",
+    pbMismatch:function(d){return "Capture date mismatch (3+ days)"+(d?" ("+d+")":"");},pbSuspect:"Possible screenshot / web image",
+    pbNoMeta:"No metadata (screenshot, re-sent, or AI?)",pbSample:"Sample illustration",
+    photoNote:"※ AI photos with metadata stripped cannot be 100% confirmed on-device; re-take photos on site if in doubt.",
+    photoScanNote:"※ Metadata anomaly signals only — files without metadata or with stripped metadata cannot be definitively verified.",
+    docTitle:"Document & photo integrity check (metadata)",docIntro:"Quickly inspect metadata of a lease, receipt or quote (PDF) or a photo (JPG/PNG) right on this device. Files are never sent anywhere.",
+    docPick:"📄 Check a document or photo file",docNote:"※ Documents with metadata stripped cannot be 100% confirmed; ask for an original re-issue or check the physical copy if in doubt.",
+    docModified:"Modified after creation",docEditor:"Created with an editing tool",docAI:"AI generation/edit trace detected",docClean:"No anomaly signals (not conclusive)",docUnknown:"Unrecognized format",
+    integrityTitle:"Trust & anomaly check",integrityOk:"All clear",integrityIssues:function(n){return n+" item(s) to review";},
+    integrityPassNote:"No meter reversal, duplicate photos, excessive deductions, metadata warnings or seal mismatch found.",
+    flagWord:"Check",chkMeterReversal:function(name,a,b){return name+" meter reversed ("+a+" → "+b+")";},
+    chkDupPhoto:function(n){return "Possible duplicate photo(s): "+n+" reused across rooms or inspections";},
+    chkDedOver:function(total,dep){return "Excessive deduction — total "+money(total)+" exceeds deposit "+money(dep);},
+    chkDedHigh:function(pct){return "Excessive deduction — total is "+pct+"% of the deposit";},
+    chkDepOvercharge:function(amount,fair){return "Excessive deduction — "+money(amount)+" exceeds the depreciated fair amount "+money(fair);},
+    chkMetaWarn:function(n,total){return n+" of "+total+" photos have metadata warnings — see photo badges";},
+    chkDocWarn:"A checked document showed edit/modification/AI signals",
+    chkSealBroken:function(n){return "Change after sealing detected ("+n+") — the record differs from what was signed";},sealVerified:"Seal matches — the record is unchanged since signing",
+    quickTitle:"One-line note → auto fill",quickHint:"Type rooms, conditions and meters in one line and it will be split into a preview.",
+    quickPh:"e.g. kitchen sink scratched, water 1423, electric 3201, boiler ok",quickPreviewBtn:"Preview auto fill",
+    quickPreviewTitle:"Auto-fill preview",quickConfirmNote:"Not saved yet — review and apply",
+    quickIssue:"Issue",quickOk:"OK",quickNoteLabel:"Note",quickApply:"Apply auto fill",quickNothing:"Nothing recognized. Try again with room or meter names.",
+    quickEmpty:"Please type a one-line note first.",quickApplied:"One-line note applied",draftOnly:"Only draft inspections can be changed.",
+    compareTitle:"Move-in vs move-out",compareHelp:"Same rooms, side by side. Deductions must come from these differences.",
+    compareNoMoveOut:"No move-out inspection yet!",compareNoMoveOutHint:"Your move-in record is still here. Start a move-out inspection to compare the same rooms side by side.",startMoveOutBtn:"Start move-out inspection",
+    compareNoMoveIn:"No move-in inspection yet!",compareNoMoveInHint:"Start a move-in inspection so you can compare the same rooms at move-out.",startMoveInBtn:"Start move-in inspection",
+    deductions:"Deductions",addDeduction:"＋ Add deduction",dedLabel:"Item (e.g. wallpaper repair)",dedAmount:"Amount",
+    refund:"Deposit to refund",downloadReport:"Download report (.html)",
+    reportSaved:"Report downloaded.",
+    repairTitle:"Repair requests",addRepair:"＋ Add repair request",repairPh:"e.g. Kitchen faucet leak",
+    done:"Mark done",open2:"Open",doneBadge:"Done",
+    plansTitle:"Plans",perMonth:"/mo",free:"Free",current:"Current plan",choose:"Choose this plan",recommended:"Recommended",
+    planComingSoon:"Coming soon",planComingSoonToast:"Available at launch with Google Play / Apple in-app purchase.",
+    planVideoFree:"Photos only",planVideoPaid:"30s short video included (coming at server launch)",
+    samplePay:"Pre-launch notice — billing will connect to Google Play / Apple in-app purchase at launch.",
+    planFxNote:"※ KRW prices are for reference only; USD billing ($19/$49/$99) may differ with the exchange rate at checkout.",
+    unitsLimit:function(n){return n===Infinity?"Unlimited units":"Up to "+n+" units";},
+    limitReached:"Free plan allows 3 units. Upgrade to add more.",
+    unitName:"Unit name",address:"Address",tenantName:"Tenant name",leaseEnd:"Lease end",
+    status:"Status",save:"Save",cancel:"Cancel",deleteUnit:"Delete unit",confirm:"OK",
+    taskSign:"Get tenant signature",taskRepair:"Repair request open",taskMoveOut:"Finish move-out inspection",taskMoveIn:"Start move-in inspection",
+    leaseExpired:"Lease expired",leaseToday:"Lease ends today",leaseDaysLeft:function(n){return "Lease ends in "+n+" day"+(n===1?"":"s");},
+    taskLeaseExpired:"Lease expired — check move-out & settlement",taskLeaseToday:"Lease ends today — finish move-out inspection",taskLeaseSoon:function(n){return "Lease ends in "+n+" day"+(n===1?"":"s")+" — prepare move-out";},
+    saved:"Saved",
+    fxHintNow:function(w){return "At the reference rate ≈ "+w+" (1 USD = ₩1,350)";},
+    fxHintSaved:function(w){return "Stored in KRW as "+w+" (shown in USD; kept as-is unless you edit it)";},
+    localNote:"Stored only on this device (no server transfer) · saves automatically on this device",privacyLink:"Privacy Policy",
+    dataTitle:"Data & backup",exportBackup:"Export backup",importBackup:"Import backup",
+    importConfirm:"Replace the current data with the contents of this backup file?",importDone:"Backup restored",
+    importBad:"That is not a valid HomeSeal backup file.",exported:"Backup file downloaded",
+    backupWarn:"※ The backup file contains personal data such as photos, signatures and addresses in plain text. Keep it somewhere safe.",
+    resetData:"Reset to sample",resetConfirm:"Erase all saved units, inspections, photos, signatures, deductions and repairs and restore the sample data? This cannot be undone.",
+    resetDone:"Reset to sample data",
+    startEmpty:"Clear sample units and start with my own",startEmptyConfirm:"Erase the 3 sample units and all sample inspections, photos, deductions and repairs and start empty (0 units)? This cannot be undone.",startEmptyDone:"Sample units cleared. Tap ＋ Add unit to start with your own home.",
+    saveFail:"Storage is full — this change was not saved.",photoFail:"Could not read that photo — it was not added.",
+    awaitingBanner:"Signature requested — locked. Cancel the request to edit again.",
+    awaitingBanner2:"Signature is pending, so photos, notes and meter readings are locked.",
+    cancelRequest:"Cancel request & edit",cancelRequested:"Signature request canceled. You can edit again.",
+    requestedAt:"Signature requested at",hashLabel:"Original hash (SHA-256)",
+    historyLabel:"Revision history",histCreated:"Draft created",histEdited:"Edited",histRequested:"Signature requested",histCanceled:"Request canceled",histSigned:"Signed & locked",
+    worsened:"Worsened",improved:"Improved",unchanged:"Unchanged",meterDelta:"Meter usage (move-out − move-in)",meterIn:"Move-in",meterOut:"Move-out",meterUse:"Usage",noValue:"—",
+    negDeduction:"Deduction amount must be 0 or more.",
+    planDowngrade:function(name,cur,lim){return "You have "+cur+" units, so you cannot switch to the "+name+" plan (up to "+lim+" units). Remove "+(cur-lim)+" unit(s) first.";},
+    reportHash:"Original hash",reportMeters:"Meters",reportPhotos:"Photos",reportHistory:"Revision history"}
+};
+
+/* ---------- 2) 요금제 (가격·제한은 여기서 수정) ---------- */
+var PLANS = [
+  {id:"free",   nameKo:"무료",     nameEn:"Free",     price:0,  krw:0,     limit:3},
+  {id:"starter",nameKo:"스타터",   nameEn:"Starter",  price:19, krw:25900, limit:25},
+  {id:"pro",    nameKo:"프로",     nameEn:"Pro",      price:49, krw:65900, limit:100},
+  {id:"team",   nameKo:"팀",       nameEn:"Team",     price:99, krw:129900, limit:Infinity}
+];
+var KRW_PER_USD=1350; /* money()·요금제 표시에 함께 쓰는 기준 환율 */
+
+/* ---------- 3) 저장 (localStorage, 항목별 키) ---------- */
+var KEYS={settings:"lp.settings",units:"lp.units",inspections:"lp.inspections",rooms:"lp.rooms",
+  deductions:"lp.deductions",repairs:"lp.repairs",uid:"lp.uid"};
+function photoKey(roomId){ return "lp.photos."+roomId; }
+function lsGet(key){
+  try{ var raw=localStorage.getItem(key); return raw==null?null:JSON.parse(raw); }
+  catch(e){ return null; }
+}
+function lsSet(key,obj){
+  try{ localStorage.setItem(key,JSON.stringify(obj)); return true; }
+  catch(e){ try{ toast(t().saveFail); }catch(_e){} return false; }
+}
+function lsDel(key){ try{ localStorage.removeItem(key); }catch(e){} }
+function clearAllLp(){
+  try{
+    var kill=[], i, k;
+    for(i=0;i<localStorage.length;i++){ k=localStorage.key(i); if(k && k.indexOf("lp.")===0) kill.push(k); }
+    for(i=0;i<kill.length;i++) localStorage.removeItem(kill[i]);
+  }catch(e){}
+  /* 키 목록 열거가 막힌 환경을 대비해 알려진 키를 직접 삭제 */
+  ["lp.settings","lp.units","lp.inspections","lp.rooms","lp.deductions","lp.repairs","lp.uid"].forEach(function(x){ lsDel(x); });
+  if(state && state.rooms){ state.rooms.forEach(function(r){ lsDel(photoKey(r.id)); }); }
+}
+function stripPhotos(r){ return {id:r.id,inspId:r.inspId,name:r.name,condition:r.condition,memo:r.memo||""}; }
+function saveSettings(){ return lsSet(KEYS.settings,{lang:state.lang,currency:state.currency,plan:state.plan}); }
+function saveUnits(){ return lsSet(KEYS.units,state.units); }
+function saveInspections(){ return lsSet(KEYS.inspections,state.inspections); }
+function saveRooms(){ return lsSet(KEYS.rooms,state.rooms.map(stripPhotos)); }
+function savePhotos(roomId){
+  var r=state.rooms.filter(function(x){return x.id===roomId;})[0];
+  if(!r) return true;
+  /* 빈 배열도 저장해야 "사진을 다 지운 방"이 예시 사진으로 되살아나지 않음 */
+  return lsSet(photoKey(roomId),r.photos||[]);
+}
+function saveDeductions(){ return lsSet(KEYS.deductions,state.deductions); }
+function saveRepairs(){ return lsSet(KEYS.repairs,state.repairs); }
+function computeUid(st){
+  var m=100;
+  ["units","inspections","rooms","deductions","repairs"].forEach(function(k){
+    (st[k]||[]).forEach(function(x){ if(typeof x.id==="number" && x.id>m) m=x.id; });
+  });
+  var savedUid=lsGet(KEYS.uid);
+  if(typeof savedUid==="number" && savedUid>m) m=savedUid;
+  return m;
+}
+function loadState(){
+  var s=sampleState(), saved;
+  saved=lsGet(KEYS.settings);
+  if(saved && typeof saved==="object"){
+    if(saved.lang==="ko"||saved.lang==="en") s.lang=saved.lang;
+    if(saved.currency==="KRW"||saved.currency==="USD") s.currency=saved.currency;
+    /* v2.7 — 인앱결제 연동 전에는 저장값에 유료 요금제가 남아 있어도 무료(3호실 한도)로 유지 */
+    s.plan="free";
+  }
+  saved=lsGet(KEYS.units);
+  if(Array.isArray(saved)) s.units=saved;
+  saved=lsGet(KEYS.inspections);
+  if(Array.isArray(saved)) s.inspections=saved;
+  if(Array.isArray(s.inspections)) s.inspections.forEach(function(i){ if(!Array.isArray(i.history)) i.history=[]; });
+  var samplePhotos={};
+  s.rooms.forEach(function(r){ samplePhotos[r.id]=r.photos; });
+  var savedRooms=lsGet(KEYS.rooms);
+  var baseRooms=Array.isArray(savedRooms)?savedRooms:s.rooms;
+  s.rooms=baseRooms.map(function(r){
+    var c=stripPhotos(r);
+    var ph=lsGet(photoKey(c.id));
+    /* 사진 키가 한 번도 저장되지 않은 예시 방은 예시 사진 유지, 저장된 빈 배열은 그대로 빈 상태 */
+    c.photos=Array.isArray(ph)?ph:(samplePhotos[c.id]||[]);
+    return c;
+  });
+  saved=lsGet(KEYS.deductions);
+  if(Array.isArray(saved)) s.deductions=saved;
+  saved=lsGet(KEYS.repairs);
+  if(Array.isArray(saved)) s.repairs=saved;
+  /* v2.6 — 이전 버전에서 저장된 예시(시드) 봉인 점검의 빈 지문을 실제 값으로 채우고 저장 */
+  var upgraded=false;
+  try{ upgraded=upgradeSampleSeals(s); }catch(e){ upgraded=false; }
+  if(upgraded) lsSet(KEYS.inspections, s.inspections);
+  return s;
+}
+
+/* ---------- 4) 예시 삽화 (인라인 SVG 데이터 URI — 외부 이미지 없음) ---------- */
+var SVG_CACHE={};
+function svgWrap(top,bot,inner){
+  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560">'
+    +'<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">'
+    +'<stop offset="0" stop-color="'+top+'"/><stop offset="1" stop-color="'+bot+'"/>'
+    +'</linearGradient></defs>'
+    +'<rect width="800" height="560" fill="url(#g)"/>'+inner+'</svg>');
+}
+function svgLiving(){
+  return '<rect y="400" width="800" height="160" fill="#c8ae87"/>'
+    +'<path d="M0 445 H800 M0 495 H800 M0 540 H800" stroke="#b5956c" stroke-width="2" fill="none"/>'
+    +'<path d="M170 400 V560 M400 400 V560 M630 400 V560" stroke="#b5956c" stroke-width="2" opacity=".55" fill="none"/>'
+    +'<rect y="386" width="800" height="14" fill="#ffffff" opacity=".8"/>'
+    +'<rect x="60" y="70" width="230" height="236" rx="10" fill="#d9efff" stroke="#ffffff" stroke-width="12"/>'
+    +'<path d="M175 70 V306 M60 188 H290" stroke="#ffffff" stroke-width="8" fill="none"/>'
+    +'<circle cx="232" cy="124" r="24" fill="#ffe08a"/>'
+    +'<path d="M100 270 Q150 240 205 262 Q170 292 100 270 Z" fill="#bfe3c8"/>'
+    +'<rect x="350" y="332" width="330" height="108" rx="18" fill="#6f87a0"/>'
+    +'<rect x="332" y="360" width="42" height="96" rx="12" fill="#5a7188"/>'
+    +'<rect x="656" y="360" width="42" height="96" rx="12" fill="#5a7188"/>'
+    +'<rect x="394" y="300" width="112" height="72" rx="14" fill="#8aa2bb"/>'
+    +'<rect x="520" y="300" width="112" height="72" rx="14" fill="#8aa2bb"/>'
+    +'<ellipse cx="478" cy="486" rx="215" ry="44" fill="#e6dac7"/>'
+    +'<rect x="712" y="412" width="56" height="68" rx="10" fill="#b06b4a"/>'
+    +'<path d="M740 412 C700 368 705 328 730 298 C745 338 760 368 740 412 Z" fill="#4f8f63"/>'
+    +'<path d="M740 412 C780 372 785 332 760 302 C745 342 730 372 740 412 Z" fill="#3f7a53"/>';
+}
+function svgKitchen(){
+  return '<rect y="410" width="800" height="150" fill="#d8dde2"/>'
+    +'<path d="M0 458 H800 M0 508 H800 M160 410 V560 M400 410 V560 M640 410 V560" stroke="#c0c8d0" stroke-width="2" fill="none"/>'
+    +'<rect x="55" y="66" width="690" height="132" rx="8" fill="#f4f6f8" stroke="#cfd8e0" stroke-width="3"/>'
+    +'<path d="M285 66 V198 M515 66 V198" stroke="#cfd8e0" stroke-width="3" fill="none"/>'
+    +'<rect x="248" y="124" width="8" height="36" rx="4" fill="#9aa8b6"/>'
+    +'<rect x="478" y="124" width="8" height="36" rx="4" fill="#9aa8b6"/>'
+    +'<rect x="706" y="124" width="8" height="36" rx="4" fill="#9aa8b6"/>'
+    +'<rect x="55" y="198" width="690" height="92" fill="#e9f1f6"/>'
+    +'<path d="M55 244 H745" stroke="#d3e0ea" stroke-width="2" fill="none"/>'
+    +'<rect x="40" y="288" width="720" height="24" rx="6" fill="#b7a58e"/>'
+    +'<rect x="55" y="312" width="690" height="122" rx="8" fill="#eef1f4" stroke="#cfd8e0" stroke-width="3"/>'
+    +'<path d="M285 312 V434 M515 312 V434" stroke="#cfd8e0" stroke-width="3" fill="none"/>'
+    +'<rect x="100" y="262" width="152" height="34" rx="8" fill="#cfd6dd"/>'
+    +'<path d="M176 262 V228 q0 -18 18 -18 h24" stroke="#8a97a5" stroke-width="8" fill="none" stroke-linecap="round"/>'
+    +'<rect x="508" y="256" width="194" height="38" rx="8" fill="#3d4650"/>'
+    +'<circle cx="560" cy="275" r="12" fill="#5b6672"/><circle cx="650" cy="275" r="12" fill="#5b6672"/>';
+}
+function svgBath(){
+  return '<rect width="800" height="400" fill="#e6f2f4"/>'
+    +'<path d="M100 0 V400 M200 0 V400 M300 0 V400 M400 0 V400 M500 0 V400 M600 0 V400 M700 0 V400 M0 100 H800 M0 200 H800 M0 300 H800" stroke="#d3e4e8" stroke-width="2" fill="none"/>'
+    +'<rect y="400" width="800" height="160" fill="#cfdde0"/>'
+    +'<path d="M0 448 H800 M0 500 H800 M200 400 V560 M400 400 V560 M600 400 V560" stroke="#bdcfd4" stroke-width="2" fill="none"/>'
+    +'<rect x="88" y="66" width="204" height="152" rx="14" fill="#cfe8f5" stroke="#ffffff" stroke-width="10"/>'
+    +'<path d="M120 196 L190 84 M168 210 L232 106" stroke="#ffffff" stroke-width="8" opacity=".6" fill="none"/>'
+    +'<rect x="92" y="286" width="216" height="22" rx="6" fill="#ffffff"/>'
+    +'<rect x="108" y="308" width="184" height="88" rx="8" fill="#dbe6ea"/>'
+    +'<ellipse cx="200" cy="288" rx="58" ry="19" fill="#ffffff" stroke="#c3d3d8" stroke-width="4"/>'
+    +'<path d="M200 288 V252 q0 -16 16 -16 h16" stroke="#8a99a5" stroke-width="8" fill="none" stroke-linecap="round"/>'
+    +'<rect x="360" y="146" width="72" height="112" rx="8" fill="#f2c9c0"/>'
+    +'<path d="M356 156 H436" stroke="#b9c6cc" stroke-width="6" stroke-linecap="round" fill="none"/>'
+    +'<rect x="480" y="228" width="92" height="72" rx="10" fill="#ffffff" stroke="#c3d3d8" stroke-width="4"/>'
+    +'<path d="M455 300 h142 q18 0 18 24 v34 q0 26 -30 26 h-118 q-30 0 -30 -26 v-34 q0 -24 18 -24 z" fill="#ffffff" stroke="#c3d3d8" stroke-width="4"/>'
+    +'<path d="M688 88 V190 q0 24 -24 24 h-22" stroke="#8a99a5" stroke-width="8" fill="none" stroke-linecap="round"/>'
+    +'<rect x="626" y="212" width="38" height="16" rx="6" fill="#9fb0bb"/>'
+    +'<path d="M645 242 v18 M632 250 v16 M658 250 v16" stroke="#a9d6e5" stroke-width="5" stroke-linecap="round" fill="none"/>';
+}
+var MARKS_FAIR='<path d="M455 160 l36 11" stroke="#8b7f70" stroke-width="5" stroke-linecap="round" fill="none" opacity=".85"/>';
+var MARKS_BIG='<path d="M380 145 l96 36 M402 205 l112 42 M372 252 l88 30" stroke="#b0543d" stroke-width="7" stroke-linecap="round" fill="none" opacity=".9"/>'
+  +'<path d="M385 130 q34 26 14 58 q-18 30 58 62" stroke="#b0543d" stroke-width="4" fill="none" opacity=".55"/>';
+var GREASE='<ellipse cx="560" cy="270" rx="36" ry="13" fill="#8a5a2b" opacity=".5"/>'
+  +'<ellipse cx="650" cy="282" rx="28" ry="11" fill="#8a5a2b" opacity=".45"/>'
+  +'<circle cx="606" cy="224" r="8" fill="#8a5a2b" opacity=".35"/>'
+  +'<circle cx="632" cy="238" r="5" fill="#8a5a2b" opacity=".3"/>'
+  +'<path d="M530 246 q14 -12 30 -4" stroke="#8a5a2b" stroke-width="5" fill="none" opacity=".4" stroke-linecap="round"/>';
+function samplePhoto(kind){
+  if(SVG_CACHE[kind]) return SVG_CACHE[kind];
+  var inner;
+  if(kind==="living") inner=svgLiving();
+  else if(kind==="living_fair") inner=svgLiving()+MARKS_FAIR;
+  else if(kind==="living_damaged") inner=svgLiving()+MARKS_BIG;
+  else if(kind==="kitchen") inner=svgKitchen();
+  else if(kind==="kitchen_greasy") inner=svgKitchen()+GREASE;
+  else inner=svgBath();
+  SVG_CACHE[kind]=svgWrap("#f2f6fa","#dfe9f2",inner);
+  return SVG_CACHE[kind];
+}
+
+/* ---------- 5) 예시 데이터 (저장값이 없을 때만 사용) ---------- */
+var uid=100;
+var state=null;
+function nextId(){ uid++; lsSet(KEYS.uid,uid); return uid; }
+function sampleStateRaw(){
+  return {
+    lang:"ko", currency:"KRW", plan:"free",
+    view:{name:"home"}, search:"", awaitOnly:false,
+    units:[
+      {id:1,name:"햇살빌라 301호",address:"경기 안양시 동안구 ○○로 12",tenant:"김민준",status:"occupied",deposit:10000000,rent:650000,leaseEnd:"2027-02-28"},
+      {id:2,name:"햇살빌라 302호",address:"경기 안양시 동안구 ○○로 12",tenant:"이서연",status:"moving_out",deposit:8000000,rent:550000,leaseEnd:"2026-12-31"},
+      {id:3,name:"강남 오피스텔 1204호",address:"서울 강남구 ○○대로 45",tenant:"",status:"vacant",deposit:20000000,rent:1100000,leaseEnd:""}
+    ],
+    inspections:[
+      {id:11,unitId:1,type:"move_in",status:"signed",date:"2026-03-01",inspector:"전재성",electric:"12,340",water:"456",gas:"789",notes:"열쇠 2개, 카드키 1개 인계",signedBy:"김민준",signedAt:"2026-03-01",objection:"",sig:""},
+      {id:12,unitId:2,type:"move_in",status:"signed",date:"2025-01-05",inspector:"전재성",electric:"9,870",water:"321",gas:"654",notes:"열쇠 2개 인계",signedBy:"이서연",signedAt:"2025-01-05",objection:"거실 벽 작은 자국은 입주 전부터 있었어요.",sig:""},
+      {id:13,unitId:2,type:"move_out",status:"draft",date:"2026-12-28",inspector:"전재성",electric:"11,205",water:"402",gas:"731",notes:"",signedBy:"",signedAt:"",objection:"",sig:""}
+    ],
+    rooms:[
+      {id:21,inspId:11,name:"거실",condition:"good",memo:"벽지·바닥 이상 없음",photos:[{src:samplePhoto("living"),caption:"거실 전경",takenAt:"2026-03-01"}]},
+      {id:22,inspId:11,name:"주방",condition:"good",memo:"싱크대 수전 정상",photos:[{src:samplePhoto("kitchen"),caption:"주방",takenAt:"2026-03-01"}]},
+      {id:23,inspId:11,name:"욕실",condition:"fair",memo:"타일 줄눈 약간 변색",photos:[{src:samplePhoto("bath"),caption:"욕실",takenAt:"2026-03-01"}]},
+      {id:24,inspId:12,name:"거실",condition:"fair",memo:"남쪽 벽 작은 자국 1곳 (기존)",photos:[{src:samplePhoto("living_fair"),caption:"거실 전경",takenAt:"2025-01-05"}]},
+      {id:25,inspId:12,name:"주방",condition:"good",memo:"이상 없음",photos:[{src:samplePhoto("kitchen"),caption:"주방",takenAt:"2025-01-05"}]},
+      {id:26,inspId:13,name:"거실",condition:"damaged",memo:"남쪽 벽 자국 외에 소파 자리 벽지 긁힘 추가",photos:[{src:samplePhoto("living_damaged"),caption:"거실 전경 (퇴거)",takenAt:"2026-12-28"}]},
+      {id:27,inspId:13,name:"주방",condition:"fair",memo:"가스레인지 기름때",photos:[{src:samplePhoto("kitchen_greasy"),caption:"주방 (퇴거)",takenAt:"2026-12-28"}]}
+    ],
+    deductions:[
+      {id:31,unitId:2,label:"거실 벽지 긁힘 보수",amount:150000},
+      {id:32,unitId:2,label:"주방 청소",amount:80000}
+    ],
+    repairs:[
+      {id:41,unitId:1,title:"욕실 환풍기 소음",status:"open",date:"2026-12-20"},
+      {id:42,unitId:1,title:"현관 도어락 배터리 교체",status:"done",date:"2026-11-02"}
+    ]
+  };
+}
+/* v2.6 — 예시(시드) 서명 점검에도 실제 기록 스냅샷 기반 지문·SHA-256을 계산해 넣는다 */
+function sampleState(){
+  var st=sampleStateRaw();
+  st.inspections.forEach(function(i){
+    if(i.status==="signed" && !i.sealFp && !i.hash){
+      i.sealFp=recordFingerprint(i, st);
+      i.hash=sha256Hex(canonicalRecord(i, st));
+    }
+  });
+  return st;
+}
+/* 손대지 않은 시드와 완전히 같은 레코드만 지문을 채운다. 사용자 레코드·변조 레코드는 건드리지 않음 */
+function upgradeSampleSeals(s){
+  var changed=false;
+  if(!s || !Array.isArray(s.inspections)) return false;
+  var seeds=sampleStateRaw();
+  seeds.inspections.forEach(function(seed){
+    if(seed.status!=="signed") return;
+    var cur=s.inspections.filter(function(x){return x.id===seed.id;})[0];
+    if(!cur || cur.status!=="signed" || cur.sealFp || cur.hash) return;
+    if(canonicalRecord(cur, s)!==canonicalRecord(seed, seeds)) return;
+    cur.sealFp=recordFingerprint(cur, s);
+    cur.hash=sha256Hex(canonicalRecord(cur, s));
+    changed=true;
+  });
+  return changed;
+}
+
+/* ---------- 6) 공통 도우미 ---------- */
+function t(){ return STRINGS[state.lang]; }
+function esc(v){ return String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function money(n){
+  if(state.currency==="KRW") return "₩"+fmtNum(n);
+  return "$"+fmtNum(Math.round(Number(n||0)/KRW_PER_USD));
+}
+function krwText(n){ return "₩"+fmtNum(n); }
+function fmtNum(n){ return String(Math.round(Number(n)||0)).replace(/\B(?=(\d{3})+(?!\d))/g,","); }
+function fnv1aHex(str){
+  var h=0x811c9dc5; str=String(str||"");
+  for(var k=0;k<str.length;k++){ h^=str.charCodeAt(k); h=(h+((h<<1)+(h<<4)+(h<<7)+(h<<8)+(h<<24)))>>>0; }
+  return ("00000000"+h.toString(16)).slice(-8).toUpperCase();
+}
+function planPriceText(p){
+  if(p.price===0) return t().free;
+  if(state.currency==="KRW") return "₩"+fmtNum(p.krw||0);
+  return "$"+p.price;
+}
+function planInfo(){ for(var i=0;i<PLANS.length;i++) if(PLANS[i].id===state.plan) return PLANS[i]; return PLANS[0]; }
+function unitById(id){ return state.units.filter(function(u){return u.id===id;})[0]; }
+function inspById(id){ return state.inspections.filter(function(i){return i.id===id;})[0]; }
+function b64ToBytes(b64){
+  var chars="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", map={}, k;
+  for(k=0;k<64;k++) map[chars.charAt(k)]=k;
+  var out=[], i=0, len=b64.length;
+  while(i<len){
+    var c1=b64.charAt(i++); if(c1==="="||!c1) break;
+    var c2=b64.charAt(i++), c3=b64.charAt(i++), c4=b64.charAt(i++);
+    var n1=map[c1]||0, n2=map[c2]||0, n3=map[c3]||0, n4=map[c4]||0;
+    var triple=(n1<<18)|(n2<<12)|(n3<<6)|n4;
+    out.push((triple>>16)&255);
+    if(c3&&c3!=="=") out.push((triple>>8)&255);
+    if(c4&&c4!=="=") out.push(triple&255);
+  }
+  return out;
+}
+function bytesToAscii(bytes){
+  var out=[], k, n=Math.min(bytes.length||0, 262144);
+  for(k=0;k<n;k++){ var c=bytes[k]; if(c>=32&&c<127) out.push(String.fromCharCode(c)); else out.push(" "); }
+  return out.join("");
+}
+/* UTF-8 디코딩(한글 편집 도구 이름 스캔용: 삼성 포토 등) */
+function bytesToUtf8Text(bytes){
+  var out=[], n=Math.min(bytes.length||0, 262144), k=0;
+  while(k<n){
+    var c=bytes[k++];
+    if(c<0x80){ out.push(String.fromCharCode(c)); }
+    else if(c>=0xC0&&c<0xE0&&k<n){ out.push(String.fromCharCode(((c&31)<<6)|(bytes[k++]&63))); }
+    else if(c>=0xE0&&c<0xF0&&k+1<n){ var c2=bytes[k++], c3=bytes[k++]; out.push(String.fromCharCode(((c&15)<<12)|((c2&63)<<6)|(c3&63))); }
+    else if(c>=0xF0&&c<0xF8&&k+2<n){ k+=3; out.push(" "); }
+    else out.push(" ");
+  }
+  return out.join("");
+}
+function roomsOf(inspId){ return state.rooms.filter(function(r){return r.inspId===inspId;}); }
+function toast(msg){
+  var el=document.createElement("div"); el.className="toast"; el.textContent=msg;
+  document.body.appendChild(el); setTimeout(function(){el.remove();},2600);
+}
+function downloadBlob(content, filename, type){
+  var blob=new Blob([content],{type:type||"text/html;charset=utf-8"});
+  var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
+}
+function photoFail(img){
+  var d=document.createElement("div");
+  d.className=(img.className||"photo")+" placeholder";
+  d.textContent=t().noPhoto;
+  if(img.parentNode) img.parentNode.replaceChild(d,img);
+}
+function statusBadge(u){
+  if(u.status==="vacant") return '<span class="badge dim">'+t().vacant+'</span>';
+  if(u.status==="moving_out") return '<span class="badge warn">'+t().movingOut+'</span>';
+  return '<span class="badge ok">'+t().occupied+'</span>';
+}
+function inspBadge(i){
+  if(i.status==="signed") return '<span class="badge ok">'+t().signed+'</span>';
+  if(i.status==="awaiting") return '<span class="badge warn">'+t().awaiting+'</span>';
+  return '<span class="badge dim">'+t().draft+'</span>';
+}
+function condBadge(c){
+  var map={good:["ok",t().good],fair:["warn",t().fair],damaged:["bad",t().damaged],needs_repair:["warn",t().needsRepair]};
+  var m=map[c]||map.good; return '<span class="badge '+m[0]+'">'+m[1]+'</span>';
+}
+/* ---------- 6-1) 시각·이력·해시·비교 도우미 ---------- */
+function pad2(n){ return (n<10?"0":"")+n; }
+function fullStamp(d){
+  d=d||new Date();
+  return d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-"+pad2(d.getDate())+" "+pad2(d.getHours())+":"+pad2(d.getMinutes())+":"+pad2(d.getSeconds());
+}
+function historyOf(i){
+  if(!i) return [];
+  if(!Array.isArray(i.history)) i.history=[];
+  return i.history;
+}
+function addHistory(i,event,detail){
+  if(!i) return;
+  var h=historyOf(i), at=fullStamp();
+  if(event==="edited" && h.length && h[h.length-1].event==="edited"){
+    h[h.length-1].at=at; if(detail) h[h.length-1].detail=detail;
+    return;
+  }
+  h.push({event:event,at:at,detail:detail||""});
+}
+function histLabel(ev){
+  var s=t();
+  return ev==="created"?s.histCreated:ev==="edited"?s.histEdited:ev==="requested"?s.histRequested:ev==="canceled"?s.histCanceled:ev==="signed"?s.histSigned:ev;
+}
+function condRank(c){ return c==="damaged"?3:(c==="needs_repair"?2:(c==="fair"?1:0)); }
+function condLabel(c){
+  var s=t();
+  return c==="damaged"?s.damaged:(c==="needs_repair"?s.needsRepair:(c==="fair"?s.fair:s.good));
+}
+/* 계약 종료일 자동 경고: 만료됨(<0) / 오늘(0) / 7일 이내 / 30일 이내 */
+function leaseDaysLeft(leaseEnd, fromDate){
+  var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(leaseEnd||""));
+  if(!m) return null;
+  var target=new Date(+m[1], +m[2]-1, +m[3]);
+  var base=fromDate||new Date();
+  var today=new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  if(isNaN(target.getTime())) return null;
+  return Math.round((target.getTime()-today.getTime())/86400000);
+}
+function leaseWarn(u, fromDate){
+  if(!u || !u.leaseEnd) return null;
+  var d=leaseDaysLeft(u.leaseEnd, fromDate);
+  if(d===null || d>30) return null;
+  var s=t();
+  if(d<0) return {code:"expired",days:d,level:"bad",label:s.leaseExpired};
+  if(d===0) return {code:"today",days:d,level:"bad",label:s.leaseToday};
+  return {code:"soon",days:d,level:d<=7?"bad":"warn",label:s.leaseDaysLeft(d)};
+}
+function meterNum(v){
+  var str=String(v==null?"":v).replace(/[,\s]/g,"");
+  if(str==="") return null;
+  var n=Number(str); return isFinite(n)?n:null;
+}
+function escAttr(v){ return esc(v).replace(/'/g,"&#39;"); }
+function utf8Bytes(str){
+  str=String(str==null?"":str);
+  var out=[],i,c;
+  for(i=0;i<str.length;i++){
+    c=str.charCodeAt(i);
+    if(c<128) out.push(c);
+    else if(c<2048){ out.push(192|(c>>6),128|(c&63)); }
+    else if(c>=55296 && c<=56319 && i+1<str.length){
+      var c2=str.charCodeAt(i+1);
+      if(c2>=56320 && c2<=57343){
+        var cp=65536+((c-55296)<<10)+(c2-56320); i++;
+        out.push(240|(cp>>18),128|((cp>>12)&63),128|((cp>>6)&63),128|(cp&63));
+      } else { out.push(224|(c>>12),128|((c>>6)&63),128|(c&63)); }
+    } else { out.push(224|(c>>12),128|((c>>6)&63),128|(c&63)); }
+  }
+  return out;
+}
+/* 순수 JS SHA-256 (crypto.subtle 없는 샌드박스/구형 환경 폴백) */
+function sha256Hex(str){
+  var bytes=utf8Bytes(str), msg=bytes.slice(0);
+  var K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  var H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  var bitLen=bytes.length*8, i, off, w=new Array(64);
+  msg.push(0x80);
+  while(msg.length%64!==56) msg.push(0);
+  var hi=Math.floor(bitLen/4294967296), lo=bitLen>>>0;
+  msg.push((hi>>>24)&255,(hi>>>16)&255,(hi>>>8)&255,hi&255,(lo>>>24)&255,(lo>>>16)&255,(lo>>>8)&255,lo&255);
+  function rotr(x,n){ return (x>>>n)|(x<<(32-n)); }
+  for(off=0;off<msg.length;off+=64){
+    for(i=0;i<16;i++) w[i]=(msg[off+i*4]<<24)|(msg[off+i*4+1]<<16)|(msg[off+i*4+2]<<8)|msg[off+i*4+3];
+    for(i=16;i<64;i++){
+      var s0=rotr(w[i-15],7)^rotr(w[i-15],18)^(w[i-15]>>>3);
+      var s1=rotr(w[i-2],17)^rotr(w[i-2],19)^(w[i-2]>>>10);
+      w[i]=(w[i-16]+s0+w[i-7]+s1)|0;
+    }
+    var a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
+    for(i=0;i<64;i++){
+      var S1=rotr(e,6)^rotr(e,11)^rotr(e,25), ch=(e&f)^((~e)&g);
+      var t1=(h+S1+ch+K[i]+w[i])|0;
+      var S0=rotr(a,2)^rotr(a,13)^rotr(a,22), maj=(a&b)^(a&c)^(b&c);
+      var t2=(S0+maj)|0;
+      h=g; g=f; f=e; e=(d+t1)|0; d=c; c=b; b=a; a=(t1+t2)|0;
+    }
+    H[0]=(H[0]+a)|0; H[1]=(H[1]+b)|0; H[2]=(H[2]+c)|0; H[3]=(H[3]+d)|0;
+    H[4]=(H[4]+e)|0; H[5]=(H[5]+f)|0; H[6]=(H[6]+g)|0; H[7]=(H[7]+h)|0;
+  }
+  var out="";
+  for(i=0;i<8;i++){ out+=("00000000"+(H[i]>>>0).toString(16)).slice(-8); }
+  return out;
+}
+function hashString(str,cb){
+  var fallback=function(){ cb(sha256Hex(str),"js"); };
+  try{
+    if(typeof crypto!=="undefined" && crypto && crypto.subtle && typeof crypto.subtle.digest==="function" && typeof Uint8Array!=="undefined"){
+      var arr=new Uint8Array(utf8Bytes(str));
+      crypto.subtle.digest("SHA-256",arr.buffer).then(function(buf){
+        var b=new Uint8Array(buf), hex="", k;
+        for(k=0;k<b.length;k++) hex+=(b[k]<16?"0":"")+b[k].toString(16);
+        cb(hex,"subtle");
+      }).catch(fallback);
+    } else fallback();
+  }catch(e){ fallback(); }
+}
+/* 봉인 지문·SHA-256 이 함께 해시하는 정규화 스냅샷:
+   의미 있는 모든 필드 + 호실 정보(이름·주소·세입자·보증금) + 사진 원본 내용(전체 src) + 서명 원본 내용(전체 sig).
+   32비트 해시가 아니라 실제 내용 문자열을 넣으므로 1바이트만 바뀌어도 SHA-256 이 달라진다. */
+function canonicalRecord(i, st){
+  if(!i) return "";
+  st=st||state;
+  var u=(st.units||[]).filter(function(x){return x.id===i.unitId;})[0]||{};
+  var ri=(st.rooms||[]).filter(function(r){return r.inspId===i.id;}).slice().sort(function(x,y){return (Number(x.id)||0)-(Number(y.id)||0);});
+  var rooms=ri.map(function(r){
+    return {id:r.id,name:r.name||"",condition:r.condition||"",memo:r.memo||"",
+      photos:(r.photos||[]).map(function(p){
+        return {src:(p&&p.src)||"",caption:(p&&p.caption)||"",takenAt:(p&&p.takenAt)||""};
+      })};
+  });
+  return JSON.stringify({id:i.id,unitId:i.unitId,type:i.type||"",status:i.status||"",date:i.date||"",
+    unitName:u.name||"",unitAddress:u.address||"",unitTenant:u.tenant||"",unitDeposit:Number(u.deposit||0)||0,
+    inspector:i.inspector||"",electric:i.electric||"",water:i.water||"",gas:i.gas||"",notes:i.notes||"",
+    requestedAt:i.requestedAt||"",signedBy:i.signedBy||"",signedAt:i.signedAt||"",objection:i.objection||"",
+    signature:String(i.sig||""),rooms:rooms});
+}
+function snapshotString(i){ return canonicalRecord(i); }
+function coverOf(unitId){
+  var ids=state.inspections.filter(function(i){return i.unitId===unitId;}).map(function(i){return i.id;});
+  for(var k=0;k<state.rooms.length;k++){
+    if(ids.indexOf(state.rooms[k].inspId)>=0 && state.rooms[k].photos.length) return state.rooms[k].photos[0].src;
+  }
+  return "";
+}
+
+/* ---------- 6-2) 사진·서류 진위(메타데이터) · 감가상각 · 한 줄 메모 파서 ---------- */
+var EDITOR_AI_RE=/(photoshop|lightroom|snapseed|canva|picsart|meitu|\bgimp\b|\baffinity\b|samsung\s*editor|삼성\s*포토|midjourney|dall(?:[\-·]?e)?|stable\s?diffusion|firefly|comfyui|\bflux\b|c2pa|\bjumb\b|trainedalgorithmicmedia|compositesynthetic|algorithmicmedia|synthid|openai|\bgemini\b)/i;
+var AI_PROVENANCE_RE=/(c2pa|\bjumb\b|trainedalgorithmicmedia|compositesynthetic|algorithmicmedia|synthid|midjourney|dall(?:[\-·]?e)?|stable\s?diffusion|comfyui|\bflux\b|firefly|openai|\bgemini\b|made with google ai)/i;
+var DOC_EDITOR_RE=/(photoshop|canva|illustrator|ilovepdf|smallpdf|sejda|pdfescape|nitro|\bgimp\b|\baffinity\b|samsung\s*editor|삼성\s*포토|snapseed|lightroom|meitu|picsart)/i;
+function aiTraceInAscii(ascii){
+  var s=String(ascii||"");
+  if(EDITOR_AI_RE.test(s)) return true;
+  if(/google llc/i.test(s) && /(made with google ai|\bai\b)/i.test(s)) return true;
+  return false;
+}
+function parseTiff(b,t,end){
+  if(t+8>end) return null;
+  var le=(b[t]===0x49&&b[t+1]===0x49), be=(b[t]===0x4D&&b[t+1]===0x4D);
+  if(!le&&!be) return null;
+  function u16(o){ return le?(b[o]|(b[o+1]<<8)):((b[o]<<8)|b[o+1]); }
+  function u32(o){ return le?(((b[o])|(b[o+1]<<8)|(b[o+2]<<16)|(b[o+3]<<24))>>>0):(((b[o]<<24)|(b[o+1]<<16)|(b[o+2]<<8)|b[o+3])>>>0); }
+  function str(absOff, maxLen){
+    var out="", k;
+    for(k=0;k<maxLen && absOff+k<end && absOff+k<b.length;k++){
+      var c=b[absOff+k]; if(c===0) break; out+=String.fromCharCode(c);
+    }
+    return out.replace(/^\s+|\s+$/g,"");
+  }
+  function readIfd(off, kind, res){
+    if(off<=0 || t+off+4>end) return 0;
+    var n=u16(t+off), k, exifOff=0;
+    if(n>64) n=64;
+    for(k=0;k<n;k++){
+      var e=t+off+2+k*12;
+      if(e+12>end) break;
+      var tag=u16(e), type=u16(e+2), cnt=u32(e+4);
+      if(kind==="ifd0" && tag===0x8769 && type===4 && cnt===1){ exifOff=u32(e+8); continue; }
+      if(type===2 || type===7 || type===1){
+        var abs = cnt>4 ? (t+u32(e+8)) : (e+8);
+        var s=str(abs, Math.min(cnt||64, 128));
+        if(kind==="ifd0"){
+          if(tag===0x010F) res.make=s;
+          else if(tag===0x0110) res.model=s;
+          else if(tag===0x0131) res.software=s;
+          else if(tag===0x0132) res.dateTime=s;
+        }else if(kind==="exif"){
+          if(tag===0x9003) res.dateTimeOriginal=s;
+        }
+      }
+    }
+    return exifOff;
+  }
+  var res={make:"",model:"",software:"",dateTime:"",dateTimeOriginal:""};
+  var exifOff=readIfd(u32(t+4), "ifd0", res);
+  if(exifOff) readIfd(exifOff, "exif", res);
+  return res;
+}
+function parseExifBytes(b){
+  var len=b.length; if(len<4||b[0]!==0xFF||b[1]!==0xD8) return null;
+  var pos=2;
+  while(pos+4<=len){
+    if(b[pos]!==0xFF) break;
+    var marker=b[pos+1];
+    if(marker===0xDA||marker===0xD9) break;
+    var segLen=(b[pos+2]<<8)|b[pos+3];
+    if(segLen<2) break;
+    if(marker===0xE1 && segLen>=8 && b[pos+4]===0x45&&b[pos+5]===0x78&&b[pos+6]===0x69&&b[pos+7]===0x66){
+      return parseTiff(b, pos+10, Math.min(len, pos+2+segLen));
+    }
+    pos+=2+segLen;
+  }
+  return null;
+}
+function exifDateOnly(v){ var m=/^(\d{4})[:.\-\/](\d{2})[:.\-\/](\d{2})/.exec(String(v||"")); return m?(m[1]+"-"+m[2]+"-"+m[3]):""; }
+/* EXIF 날짜시각 문자열("YYYY:MM:DD HH:MM:SS")을 UTC 밀리초로 */
+function parseExifDateTime(v){
+  var m=/^(\d{4})[:.\-\/](\d{2})[:.\-\/](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(String(v||"").replace(/^\s+|\s+$/g,""));
+  if(!m) return null;
+  var t=Date.UTC(+m[1],+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0),+(m[6]||0));
+  return isFinite(t)?t:null;
+}
+function inspectPhotoIntegrity(bytes, meta){
+  bytes=bytes||[]; meta=meta||{};
+  var kind="other", blen=bytes.length||0;
+  if(blen>=3 && bytes[0]===0xFF && bytes[1]===0xD8) kind="jpeg";
+  else if(blen>=4 && bytes[0]===0x89 && bytes[1]===0x50 && bytes[2]===0x4E && bytes[3]===0x47) kind="png";
+  else if(blen>=12 && bytes[0]===0x52&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x46 && bytes[8]===0x57&&bytes[9]===0x45&&bytes[10]===0x42&&bytes[11]===0x50) kind="webp";
+  else if(blen>=12 && bytes[4]===0x66&&bytes[5]===0x74&&bytes[6]===0x79&&bytes[7]===0x70){
+    var brand=String.fromCharCode(bytes[8],bytes[9],bytes[10],bytes[11]).toLowerCase();
+    if(/^(heic|heix|hevc|hevx|mif1|msf1|avif)$/.test(brand)) kind="heic";
+  }
+  var exif=(kind==="jpeg")?parseExifBytes(bytes):null;
+  var info=exif||{make:"",model:"",software:"",dateTime:"",dateTimeOriginal:""};
+  var ascii=bytesToAscii(bytes), text=bytesToUtf8Text(bytes);
+  var edited=aiTraceInAscii(ascii) || aiTraceInAscii(text);
+  var hasCamera=!!(info.make||info.model), dto=info.dateTimeOriginal||"";
+  var date=exifDateOnly(dto);
+  var size=(meta.size!=null?Number(meta.size):blen)||blen;
+  var inspDate=String(meta.inspectionDate||"").slice(0,10), mismatch=false;
+  if(date && /^\d{4}-\d{2}-\d{2}$/.test(inspDate)){
+    var d1=Date.parse(date+"T00:00:00Z"), d2=Date.parse(inspDate+"T00:00:00Z");
+    if(isFinite(d1)&&isFinite(d2)&&Math.abs(d1-d2)>=3*86400000) mismatch=true;
+  }
+  /* EXIF DateTime(수정 시각)과 DateTimeOriginal(촬영 시각)이 둘 다 있고 60초를 넘게 다르면 수정 흔적
+     (카메라가 쓰는 1초 안쪽 시간차는 오경보라 무시) */
+  var exifDiff=false;
+  if(info.dateTime && dto){
+    var et1=parseExifDateTime(info.dateTime), et2=parseExifDateTime(dto);
+    if(et1!=null && et2!=null){ if(Math.abs(et1-et2)>60000) exifDiff=true; }
+    else {
+      var t1=String(info.dateTime).replace(/^\s+|\s+$/g,""), t2=String(dto).replace(/^\s+|\s+$/g,"");
+      if(t1 && t2 && t1!==t2) exifDiff=true;
+    }
+  }
+  var noScan=(kind==="webp"||kind==="heic");
+  var suspect=(kind==="png")||(kind!=="jpeg"&&kind!=="png"&&!noScan)||(meta.type&&/png/i.test(String(meta.type)))||(size>0&&size<15*1024);
+  var flags=[];
+  if(edited) flags.push("edited");
+  if(exifDiff) flags.push("exifdiff");
+  if(mismatch) flags.push("mismatch");
+  if(suspect) flags.push("suspect");
+  if(kind==="jpeg" && !hasCamera && !dto) flags.push("nometa");
+  if(!flags.length){
+    if(kind==="jpeg" && hasCamera && dto) flags.push("genuine");
+    else if(noScan) flags.push("unsupported");
+    else flags.push("nometa");
+  }
+  return {kind:kind,flags:flags,date:date,make:info.make,model:info.model,software:info.software||"",edited:edited,mismatch:mismatch,exifDiff:exifDiff,suspect:suspect};
+}
+function readRangeBytes(file, start, end, cb){
+  try{
+    if(file && typeof file.slice==="function"){
+      var blob=file.slice(start, end);
+      if(blob && typeof blob.arrayBuffer==="function"){
+        blob.arrayBuffer().then(function(buf){ cb(new Uint8Array(buf)); }, function(){ cb(null); });
+        return;
+      }
+      if(typeof FileReader!=="undefined"){
+        var fr=new FileReader();
+        fr.onload=function(){ try{ cb(new Uint8Array(fr.result)); }catch(e){ cb(null); } };
+        fr.onerror=function(){ cb(null); };
+        fr.readAsArrayBuffer(blob); return;
+      }
+    }
+  }catch(e){}
+  cb(null);
+}
+function readHeadBytes(file, cb){
+  readRangeBytes(file, 0, 65536, cb);
+}
+/* PDF 서류: 앞 64KB + 뒤 64KB 를 모두 읽어 파일 끝 /Info 사전의 /Producer 도 점검 */
+function readHeadTailBytes(file, cb){
+  var size=(file && typeof file.size==="number")?file.size:0;
+  readRangeBytes(file, 0, 65536, function(head){
+    if(!head){ cb(null, null); return; }
+    if(size>65536){
+      var tailStart=Math.max(65536, size-65536);
+      readRangeBytes(file, tailStart, size, function(tail){ cb(head, tail); });
+    } else cb(head, null);
+  });
+}
+function combineBytes(head, tail){
+  var h=(head&&head.length)?Array.prototype.slice.call(head):[];
+  if(tail && tail.length) h=h.concat(Array.prototype.slice.call(tail));
+  return h;
+}
+function photoFlagText(m,f){
+  var s=t();
+  if(f==="genuine") return s.pbGenuine((m&&m.date)||"");
+  if(f==="edited") return s.pbEdited;
+  if(f==="exifdiff") return s.pbExifDiff;
+  if(f==="mismatch") return s.pbMismatch((m&&m.date)||"");
+  if(f==="suspect") return s.pbSuspect;
+  if(f==="unsupported") return s.pbUnsupported;
+  return s.pbNoMeta;
+}
+function photoBadges(p){
+  var m=p&&p.meta, flags=(m&&m.flags)||[];
+  var src=String(p&&p.src||"");
+  if(src.indexOf("data:image/svg+xml")===0) return '<span class="badge dim">'+esc(t().pbSample)+'</span>';
+  if(!m||!flags.length) return '<span class="badge dim">'+esc(t().pbNoMeta)+'</span>';
+  var cls={genuine:"ok",edited:"warn",exifdiff:"warn",mismatch:"warn",suspect:"warn",nometa:"dim",unsupported:"dim"};
+  return flags.map(function(f){ return '<span class="badge '+(cls[f]||"dim")+'">'+esc(photoFlagText(m,f))+'</span>'; }).join(" ");
+}
+function photoFlagLabels(p){
+  var m=p&&p.meta, flags=(m&&m.flags)||[];
+  var src=String(p&&p.src||"");
+  if(src.indexOf("data:image/svg+xml")===0) return [t().pbSample];
+  if(!m||!flags.length) return [t().pbNoMeta];
+  return flags.map(function(f){ return photoFlagText(m,f); });
+}
+function photoScanNoteHtml(p){
+  return (String(p&&p.src||"").indexOf("data:image/svg+xml")===0)?"":('<div class="dim small photo-scan-note">'+esc(t().photoScanNote)+'</div>');
+}
+function pdfInfoField(ascii, key){
+  var re=new RegExp("/"+key+"\\s*\\(([^)]*)\\)");
+  var m=re.exec(ascii);
+  return m?m[1].replace(/^\s+|\s+$/g,""):"";
+}
+function pdfXmpToolText(ascii){
+  var out=[], k, m;
+  var res=[/<xmp:CreatorTool>([^<]*)</gi, /xmp:CreatorTool\s*=\s*["']([^"']*)["']/gi, /<pdf:Producer>([^<]*)</gi, /\/CreatorTool\s*\(([^)]*)\)/gi];
+  for(k=0;k<res.length;k++){ res[k].lastIndex=0; while((m=res[k].exec(ascii))) out.push(m[1]); }
+  return out.join(" ");
+}
+function inspectDocumentIntegrity(bytes, meta){
+  bytes=bytes||[]; meta=meta||{};
+  var kind="other", blen=bytes.length||0;
+  if(blen>=5 && bytes[0]===0x25&&bytes[1]===0x50&&bytes[2]===0x44&&bytes[3]===0x46) kind="pdf";
+  else if(blen>=3 && bytes[0]===0xFF && bytes[1]===0xD8) kind="jpeg";
+  else if(blen>=4 && bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4E&&bytes[3]===0x47) kind="png";
+  if(kind==="jpeg"||kind==="png"){
+    var ph=inspectPhotoIntegrity(bytes, meta);
+    return {kind:kind, photo:true, flags:ph.flags, date:ph.date, creator:"", producer:ph.software||"", created:ph.date, modified:""};
+  }
+  if(kind==="pdf"){
+    var ascii=bytesToAscii(bytes), text=bytesToUtf8Text(bytes);
+    var creator=pdfInfoField(ascii,"Creator"), producer=pdfInfoField(ascii,"Producer");
+    var created=pdfInfoField(ascii,"CreationDate"), modified=pdfInfoField(ascii,"ModDate");
+    /* 편집 도구 판정은 /Creator·/Producer·XMP CreatorTool 값만 사용(본문 단어 오탐 방지). AI 출처 표지는 전체 스캔 유지. */
+    var metaText=[creator,producer,pdfXmpToolText(ascii)].join(" ");
+    var flags=[];
+    if(created&&modified&&created!==modified) flags.push("modified");
+    if(DOC_EDITOR_RE.test(metaText)) flags.push("editor");
+    if(AI_PROVENANCE_RE.test(ascii) || AI_PROVENANCE_RE.test(text)) flags.push("ai");
+    if(!flags.length) flags.push("clean");
+    return {kind:"pdf", photo:false, flags:flags, creator:creator, producer:producer, created:created, modified:modified};
+  }
+  return {kind:"other", photo:false, flags:["unknown"], creator:"", producer:"", created:"", modified:""};
+}
+function docFlagLabel(f){
+  var s=t();
+  if(f==="modified") return s.docModified;
+  if(f==="editor") return s.docEditor;
+  if(f==="ai") return s.docAI;
+  if(f==="clean") return s.docClean;
+  if(f==="unknown") return s.docUnknown;
+  return photoFlagText({flags:[f]},f);
+}
+function docBadges(res){
+  if(!res) return "";
+  if(res.photo) return photoBadges({src:"",meta:{flags:res.flags,date:res.date}});
+  var cls={modified:"warn",editor:"warn",ai:"warn",clean:"ok",unknown:"dim"};
+  return (res.flags||[]).map(function(f){ return '<span class="badge '+(cls[f]||"dim")+'">'+esc(docFlagLabel(f))+'</span>'; }).join(" ");
+}
+
+/* 감가상각·공정 공제 계산기 (참고용 기준표, 수정 가능) */
+var DEPRECIATION_TABLE=[
+  {id:"wallpaper", ko:"벽지", en:"Wallpaper", years:5},
+  {id:"floor", ko:"장판·바닥", en:"Flooring", years:7},
+  {id:"kitchen", ko:"주방·싱크", en:"Kitchen / sink", years:10},
+  {id:"appliance", ko:"가전·보일러", en:"Appliances / boiler", years:10},
+  {id:"window", ko:"창호·문", en:"Windows / doors", years:15},
+  {id:"bathroom", ko:"욕실·도기/타일", en:"Bathroom / tile", years:10},
+  {id:"faucet", ko:"수전·샤워기", en:"Faucets / shower", years:5},
+  {id:"lighting", ko:"조명·스위치", en:"Lighting / switches", years:10},
+  {id:"ac", ko:"에어컨", en:"Air conditioner", years:10},
+  {id:"lock", ko:"도어락·열쇠", en:"Door lock / keys", years:7},
+  {id:"closet", ko:"붙박이장·수납장", en:"Built-in closet / storage", years:10},
+  {id:"blind", ko:"블라인드·방충망", en:"Blinds / screens", years:5},
+  {id:"custom", ko:"직접 입력", en:"Custom item", years:5}
+];
+function depCategory(id){ for(var k=0;k<DEPRECIATION_TABLE.length;k++) if(DEPRECIATION_TABLE[k].id===id) return DEPRECIATION_TABLE[k]; return DEPRECIATION_TABLE[0]; }
+function depCategoryName(c){ return state.lang==="ko"?c.ko:c.en; }
+function calcDepreciation(cost, usedYears, lifeYears){
+  cost=Number(cost)||0; usedYears=Number(usedYears)||0; lifeYears=Number(lifeYears)||0;
+  if(cost<=0||lifeYears<=0) return 0;
+  var remaining=lifeYears-Math.max(0,usedYears);
+  if(remaining<=0) return 0;
+  return Math.round(cost*remaining/lifeYears);
+}
+function depResultHtml(){
+  var s=t(), cost=Number(val("dep-cost"))||0, used=Number(val("dep-used"))||0, life=Number(val("dep-life"))||0;
+  var amt=calcDepreciation(cost,used,life);
+  return '<span class="dim small">'+esc(s.depFair)+'</span><strong class="tnum">'+money(amt)+'</strong>'
+    +(cost>0&&life>0?'<div class="dim small">'+esc(s.depExplain(used,life))+'</div>':'')
+    +'<div class="dim small dep-legal">'+esc(s.depLegal)+'</div>';
+}
+function renderDepResult(){ var box=document.getElementById("dep-result"); if(box) box.innerHTML=depResultHtml(); }
+function fillDepLife(){
+  var sel=document.getElementById("dep-cat");
+  var life=document.getElementById("dep-life");
+  var id=sel?sel.value:"";
+  var isCustom=(id==="custom");
+  var cf=document.getElementById("dep-custom-field");
+  if(cf && cf.style) cf.style.display=isCustom?"":"none";
+  if(life) life.value=String(depCategory(id).years);
+  renderDepResult();
+}
+function addDepreciationDeduction(unitId){
+  var s=t(), cat=depCategory(val("dep-cat"));
+  var cost=Number(val("dep-cost"))||0, used=Number(val("dep-used"))||0, life=Number(val("dep-life"))||0;
+  var amt=calcDepreciation(cost,used,life);
+  if(amt<=0){ toast(s.depZero); return; }
+  var catName=depCategoryName(cat);
+  if(cat.id==="custom") catName=val("dep-custom-name")||s.depCustomDefault;
+  state.deductions.push({id:nextId(),unitId:unitId,label:catName+" ("+used+"/"+life+")",amount:amt,dep:{cost:cost,used:used,life:life}});
+  saveDeductions(); toast(s.depAdded); render();
+}
+
+/* 한 줄 메모 → 자동 입력 파서 */
+var quickDraft={inspId:null,text:""}, quickPreview=null;
+/* 천단위 쉼표(12,340)는 보호하고 구분 쉼표만 자른다: 쉼표 뒤가 정확히 3자리 숫자이고 그 다음이 숫자가 아니면 천단위 */
+function splitQuickSegments(raw){
+  return String(raw||"").split(/[;\n·]|,(?!\d{3}(?!\d))/).map(function(x){return x.trim();}).filter(function(x){return !!x;});
+}
+/* 한 문장 안에 부정과 손상이 섞여도("긁힘은 없고 누수 있음") 절 단위로 따로 본다 */
+var QUICK_OK_RE=/(멀쩡|이상\s*없|이상없|정상|양호|깨끗|문제\s*없|없음|\bok\b|\bgood\b|\bfine\b|\bclean\b|no\s+issue|all\s+good|\bno\s+(?:scratch|leak|damage|issue|problem|crack|stain|noise|mold|dent|dirt|smell)\b)/i;
+var QUICK_BAD_RE=/(긁힘|파손|깨짐|오염|얼룩|누수|소음|고장|불량|찌|냄새|곰팡이|scratch|dent|crack|stain|leak|noise|broken|damag|dirty|mold|burn|들뜸)/i;
+var QUICK_NEG_DAMAGE_RE=/(긁힘|파손|깨짐|오염|얼룩|누수|소음|고장|불량|냄새|곰팡이|들뜸|scratch(?:es|ed)?|dents?|cracks?|stains?|leaks?|noise|broken|damag\w*|dirt(?:y)?|mold|burn(?:t|ed)?)\s*(?:은|는|이|가|도|과|와)?\s*(?:하나도\s*)?(?:없|않|전혀|별로|none\b|no\b)/i;
+var QUICK_NO_RE=/\bno\s+(?:scratch\w*|leak\w*|damag\w*|issue\w*|problem\w*|crack\w*|stain\w*|noise|mold|dent\w*|dirt|smell)\b/i;
+function splitQuickClauses(text){
+  var t=String(text||"");
+  var marked=t.replace(/(하지만|지만|으나|는데|은데|\u3134데)/g,"|||")
+    .replace(/(없|있|했|되|이|하)고(?=\s|$)/g,"$1|||")
+    .replace(/(이며|며)(?=\s|$)/g,"$1|||")
+    .replace(/\b(however|although|though|but)\b/gi,"|||");
+  return marked.split("|||").map(function(x){return x.replace(/^\s+|\s+$/g,"");}).filter(function(x){return !!x;});
+}
+function quickClauseStatus(clause){
+  var t=String(clause||"");
+  if(!t) return "";
+  var negDamage=QUICK_NEG_DAMAGE_RE.test(t) || QUICK_NO_RE.test(t);
+  var cleaned=t.replace(new RegExp(QUICK_NEG_DAMAGE_RE.source,"gi")," ").replace(new RegExp(QUICK_NO_RE.source,"gi")," ");
+  if(QUICK_BAD_RE.test(cleaned)) return "issue";
+  if(negDamage || QUICK_OK_RE.test(t)) return "ok";
+  return "note";
+}
+function quickSegmentStatus(text){
+  var issue=false, ok=false;
+  splitQuickClauses(text).forEach(function(p){
+    var st=quickClauseStatus(p);
+    if(st==="issue") issue=true; else if(st==="ok") ok=true;
+  });
+  if(issue) return "issue";
+  if(ok) return "ok";
+  return "note";
+}
+function parseQuickNote(text){
+  var out={meters:{electric:"",water:"",gas:""},items:[]};
+  var raw=String(text||"").trim(); if(!raw) return out;
+  var meterRe=/(전기|수도|가스|electric(?:ity)?|water|gas)\s*[:=]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)/gi;
+  splitQuickSegments(raw).forEach(function(s){
+    var rest=s, m, hadMeter=false;
+    meterRe.lastIndex=0;
+    while((m=meterRe.exec(s))){
+      var key=/전기|elect/i.test(m[1])?"electric":(/수도|water/i.test(m[1])?"water":"gas");
+      var num=m[2].replace(/,/g,"").replace(/\.+$/,"");
+      if(num){ out.meters[key]=num; hadMeter=true; }
+      rest=rest.split(m[0]).join("");
+    }
+    rest=rest.replace(/^[\s:=\-]+/,"").replace(/[\s:=\-]+$/,"").replace(/\s{2,}/g," ").trim();
+    if(!rest) return;
+    /* 절 단위 판정: "긁힘은 없고 누수 있음"처럼 한 구간에 부정과 손상이 섞여도 손상을 놓치지 않는다 */
+    var status=quickSegmentStatus(rest);
+    if(hadMeter && status!=="issue") return;
+    out.items.push({text:rest,status:status});
+  });
+  return out;
+}
+function roomHint(name){
+  if(/주방|부엌|kitchen/i.test(name)) return /싱크대|수전|가스레인지|레인지|주방|부엌|sink|stove|kitchen/i;
+  if(/욕실|화장실|bath|toilet|restroom/i.test(name)) return /욕실|변기|샤워|세면|화장실|욕조|toilet|shower|bath|tub/i;
+  if(/거실|living/i.test(name)) return /거실|소파|벽지|장판|living|sofa|wallpaper|floor/i;
+  return null;
+}
+/* 방 종류 언급을 먼저 본다: "침실 벽지 긁힘"은 벽지 힌트(거실)보다 침실을 우선하고, 침실이 없으면 다른 방으로 억지 배정하지 않는다 */
+var ROOM_ALIASES=[
+  {re:/침실|안방|작은방|bedroom/i, nameRe:/침실|안방|작은방|bedroom/i},
+  {re:/거실|living/i, nameRe:/거실|living/i},
+  {re:/주방|부엌|kitchen/i, nameRe:/주방|부엌|kitchen/i},
+  {re:/욕실|화장실|bath|toilet|restroom/i, nameRe:/욕실|화장실|bath|toilet|restroom/i},
+  {re:/현관|entrance|entry/i, nameRe:/현관|entrance|entry/i},
+  {re:/베란다|발코니|balcony/i, nameRe:/베란다|발코니|balcony/i}
+];
+function matchRoomForText(rooms, text){
+  text=String(text||""); rooms=rooms||[]; var k, j;
+  for(k=0;k<ROOM_ALIASES.length;k++){
+    if(ROOM_ALIASES[k].re.test(text)){
+      for(j=0;j<rooms.length;j++){ if(rooms[j].name && ROOM_ALIASES[k].nameRe.test(rooms[j].name)) return rooms[j]; }
+      for(j=0;j<rooms.length;j++){ if(rooms[j].name && text.indexOf(rooms[j].name)>=0) return rooms[j]; }
+      return null;
+    }
+  }
+  for(j=0;j<rooms.length;j++){ if(rooms[j].name && text.indexOf(rooms[j].name)>=0) return rooms[j]; }
+  for(j=0;j<rooms.length;j++){
+    var re=roomHint(rooms[j].name||"");
+    if(re && re.test(text)) return rooms[j];
+  }
+  return null;
+}
+function previewQuickNote(inspId){
+  var i=inspById(inspId); if(!i) return;
+  if(i.status!=="draft"){ toast(t().draftOnly); return; }
+  var text=val("quick-note");
+  if(!text){ toast(t().quickEmpty); return; }
+  quickDraft={inspId:inspId,text:text};
+  quickPreview={inspId:inspId,text:text,parsed:parseQuickNote(text)};
+  render();
+}
+function cancelQuickNote(){ quickPreview=null; render(); }
+function applyQuickNote(inspId){
+  var s=t(), i=inspById(inspId); if(!i) return;
+  if(i.status!=="draft"){ toast(s.draftOnly); return; }
+  var pv=quickPreview; if(!pv||pv.inspId!==inspId) return;
+  var p=pv.parsed, changed=false, rooms=roomsOf(inspId), notes=[];
+  ["electric","water","gas"].forEach(function(k){ if(p.meters[k]){ i[k]=p.meters[k]; changed=true; } });
+  p.items.forEach(function(it){
+    var r=matchRoomForText(rooms, it.text);
+    if(r){
+      r.memo=(r.memo?r.memo.replace(/\s+$/,"")+"; ":"")+it.text;
+      if(it.status==="issue" && (r.condition==="good"||r.condition==="fair")) r.condition="needs_repair";
+      saveRooms();
+    }else notes.push(it.text);
+    changed=true;
+  });
+  if(notes.length) i.notes=((i.notes||"").replace(/\s+$/,"")+(i.notes?" / ":"")+notes.join(" / "));
+  if(changed){ addHistory(i,"edited",""); saveInspections(); }
+  quickPreview=null; quickDraft={inspId:null,text:""};
+  toast(s.quickApplied); render();
+}
+function quickPreviewHtml(i){
+  var s=t(), pv=quickPreview;
+  if(!pv||pv.inspId!==i.id) return "";
+  var p=pv.parsed, rooms=roomsOf(i.id);
+  var html='<div class="quick-preview"><div class="row" style="justify-content:space-between;margin-bottom:8px"><strong>'+esc(s.quickPreviewTitle)+'</strong><span class="small dim">'+esc(s.quickConfirmNote)+'</span></div>';
+  var meters=[];
+  if(p.meters.electric) meters.push(s.electric+" "+p.meters.electric);
+  if(p.meters.water) meters.push(s.water+" "+p.meters.water);
+  if(p.meters.gas) meters.push(s.gas+" "+p.meters.gas);
+  if(meters.length) html+='<div class="row" style="gap:6px;margin-bottom:8px">'+meters.map(function(mm){ return '<span class="badge info">'+esc(mm)+'</span>'; }).join("")+'</div>';
+  if(p.items.length) html+='<ul class="quick-list">'+p.items.map(function(it){
+    var r=matchRoomForText(rooms, it.text);
+    var b=it.status==="issue"?'<span class="badge warn">'+esc(s.quickIssue)+'</span>':(it.status==="ok"?'<span class="badge ok">'+esc(s.quickOk)+'</span>':'<span class="badge dim">'+esc(s.quickNoteLabel)+'</span>');
+    return '<li>'+b+'<span>'+esc(it.text)+'</span>'+(r?'<span class="dim small">→ '+esc(r.name)+'</span>':'')+'</li>';
+  }).join("")+'</ul>';
+  if(!meters.length && !p.items.length) html+='<p class="dim small" style="margin:0">'+esc(s.quickNothing)+'</p>';
+  html+='<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="applyQuickNote('+i.id+')">'+esc(s.quickApply)+'</button>'
+    +'<button class="btn sub" onclick="cancelQuickNote()">'+esc(s.cancel)+'</button></div></div>';
+  return html;
+}
+
+/* 증거 봉인 지문 · 진행률 · 비교 커튼 */
+function recordFingerprint(i, st){
+  if(!i) return "00000000";
+  return fnv1aHex(canonicalRecord(i, st));
+}
+/* sealFp(FNV) 와 저장된 SHA-256 을 현재 기록으로 다시 계산해 대조 */
+function sealCheck(i){
+  if(!i) return {checked:false,ok:true};
+  var checked=false, ok=true;
+  if(i.sealFp){ checked=true; if(recordFingerprint(i)!==i.sealFp) ok=false; }
+  if(i.hash){ checked=true; if(sha256Hex(canonicalRecord(i))!==String(i.hash)) ok=false; }
+  return {checked:checked,ok:ok};
+}
+/* 서명 시점에 저장된 기록 지문만 표시한다(재계산값 표시 금지). 없으면 "없음" */
+function savedSealFp(i){ return (i && typeof i.sealFp==="string" && i.sealFp) ? i.sealFp : t().sealFpNone; }
+function sealHtml(i){
+  var s=t();
+  if(!i || i.status!=="signed") return "";
+  var sc=sealCheck(i), broken=(sc.checked&&!sc.ok);
+  return '<div class="seal"><div class="seal-ring'+(broken?' bad':'')+'"><div class="seal-inner">'
+    +'<div class="seal-top">'+esc(broken?s.sealBrokenTop:s.sealTop)+'</div>'
+    +'<img class="seal-icon" src="'+BRAND_ICON+'" alt="" width="26" height="26">'
+    +'<div class="seal-title">'+(broken?esc(s.sealBrokenTitle):esc(s.sealTitle))+'</div>'
+    +'<div class="seal-fp">'+esc(s.sealFp)+' <strong>'+esc(savedSealFp(i))+'</strong></div>'
+    +'<div class="seal-at tnum">'+esc(i.signedAt||"")+'</div>'
+    +'<div class="seal-ref">'+esc(s.sealRefLabel)+'</div>'
+    +'</div></div></div>'
+    +(broken?'<p class="small seal-broken">⚠ '+esc(s.sealBrokenShort)+'</p>':"");
+}
+/* 서명 상태가 아닌데도 sealFp/hash 가 남아 있고 현재 기록과 다르면 경고 카드 (상태 변조 포함) */
+function sealBrokenCard(i){
+  var sc=sealCheck(i), s=t();
+  if(!sc.checked || sc.ok) return "";
+  if(i && i.status==="signed") return "";
+  return '<section class="card" style="background:var(--bad-bg)"><strong>⚠ '+esc(s.sealBrokenShort)+'</strong></section>';
+}
+function inspProgress(i){
+  var rooms=roomsOf(i.id), total=rooms.length, done=0;
+  rooms.forEach(function(r){ if((r.photos||[]).length) done++; });
+  return {done:done,total:total,pct:total?Math.round(done/total*100):0};
+}
+function curtainHtml(a,b){
+  var s=t();
+  if(!a||!b) return "";
+  var pa=(a.photos||[])[0], pb=(b.photos||[])[0];
+  if(!pa||!pb) return "";
+  var id="curt-"+a.id+"-"+b.id;
+  return '<div class="curtain">'
+    +'<img class="curtain-before" src="'+esc(pa.src)+'" alt="'+esc(s.moveIn)+'" onerror="photoFail(this)">'
+    +'<img class="curtain-after" id="'+id+'" style="clip-path:inset(0 0 0 50%)" src="'+esc(pb.src)+'" alt="'+esc(s.moveOut)+'" onerror="photoFail(this)">'
+    +'<div class="curtain-line" id="'+id+'-line" style="left:50%"><span class="curtain-knob">⇄</span></div>'
+    +'<span class="curtain-tag left">'+esc(s.moveIn)+'</span><span class="curtain-tag right">'+esc(s.moveOut)+'</span>'
+    +'<input type="range" min="0" max="100" value="50" step="1" aria-label="'+esc(s.curtainHint)+'" oninput="setCurtain(this,\''+id+'\')"></div>'
+    +'<p class="dim small" style="margin:0 0 10px;text-align:center">'+esc(s.curtainHint)+'</p>';
+}
+function setCurtain(el,id){
+  var v=Math.max(0,Math.min(100,Number(el&&el.value)||0));
+  var after=document.getElementById(id);
+  if(after && after.style) after.style.clipPath="inset(0 0 0 "+v+"%)";
+  var line=document.getElementById(id+"-line");
+  if(line && line.style) line.style.left=v+"%";
+}
+
+/* 입주·퇴거 확인 안내 문자 생성·복사 */
+function disputeMessage(unitId){
+  var s=t(), u=unitById(unitId); if(!u) return "";
+  var ins=state.inspections.filter(function(x){return x.unitId===unitId;});
+  var mi=latestInsp(unitId,"move_in"), mo=latestInsp(unitId,"move_out");
+  var deds=state.deductions.filter(function(d){return d.unitId===unitId;});
+  var total=deds.reduce(function(n,d){return n+Number(d.amount||0);},0);
+  var dep=Number(u.deposit||0);
+  var signedList=ins.filter(function(x){return x.status==="signed";}).slice().sort(function(a,b){return String(a.signedAt||"").localeCompare(String(b.signedAt||""));});
+  var sealed=signedList.length?signedList[signedList.length-1]:null;
+  var rec=mo||mi||ins[ins.length-1];
+  var L=[];
+  L.push(s.msgGreeting(u.tenant||"",u.name));
+  L.push("");
+  if(sealed){
+    var ssc=sealCheck(sealed), sfp=savedSealFp(sealed);
+    if(ssc.checked&&!ssc.ok) L.push("· "+s.msgBrokenLine((sealed.type==="move_in"?s.moveIn:s.moveOut),sealed.date,sfp,sealed.signedAt||""));
+    else L.push("· "+s.msgSealedLine((sealed.type==="move_in"?s.moveIn:s.moveOut),sealed.date,sfp,sealed.signedAt||""));
+  }
+  if(rec && (!sealed || rec!==sealed)){
+    if(rec.status==="signed"){
+      var rsc=sealCheck(rec), rfp=savedSealFp(rec);
+      L.push("· "+(rsc.checked&&!rsc.ok
+        ? s.msgBrokenLine((rec.type==="move_in"?s.moveIn:s.moveOut),rec.date,rfp,rec.signedAt||"")
+        : s.msgSealedLine((rec.type==="move_in"?s.moveIn:s.moveOut),rec.date,rfp,rec.signedAt||"")));
+    } else L.push("· "+s.msgDraftLine(rec.date,recordFingerprint(rec)));
+  }
+  if(mi&&mo){
+    var parts=[];
+    [["electric",s.electric],["water",s.water],["gas",s.gas]].forEach(function(pair){
+      if(mi[pair[0]]||mo[pair[0]]){
+        var a=meterNum(mi[pair[0]]), b=meterNum(mo[pair[0]]);
+        var seg=pair[1]+" "+(mi[pair[0]]||s.noValue)+" → "+(mo[pair[0]]||s.noValue);
+        if(a!=null&&b!=null){ var d=b-a; seg+=" ("+(d>0?"+":"" )+fmtNum(d)+")"; }
+        parts.push(seg);
+      }
+    });
+    if(parts.length) L.push("· "+s.msgMetersLabel+": "+parts.join(", "));
+  }
+  if(rec){
+    var items=[];
+    roomsOf(rec.id).forEach(function(r){ if(r.condition!=="good") items.push(r.name+" — "+condLabel(r.condition)+(r.memo?" ("+r.memo+")":"")); });
+    L.push("· "+s.msgDamageLabel+": "+(items.length?items.join(" / "):s.msgNoDamage));
+  }
+  L.push("· "+s.msgDedLabel+": "+money(total)+(deds.length?" ("+deds.map(function(d){return d.label+" "+money(Number(d.amount||0));}).join(", ")+")":""));
+  if(total>dep) L.push("· "+s.msgExtraLabel+": "+money(total-dep)+" ("+s.deposit+" "+money(dep)+")");
+  else L.push("· "+s.msgRefundLabel+": "+money(dep-total)+" ("+s.deposit+" "+money(dep)+")");
+  L.push("");
+  L.push(s.msgFooter);
+  L.push(s.msgLegal);
+  return L.join("\n");
+}
+function disputeCardHtml(unitId){
+  var s=t(), msg=disputeMessage(unitId);
+  return '<section class="card no-print"><h3>💬 '+esc(s.msgTitle)+'</h3>'
+    +'<p class="dim small" style="margin:0 0 8px">'+esc(s.msgNote)+'</p>'
+    +'<textarea id="msg-text" class="msg-box" rows="10" readonly>'+esc(msg)+'</textarea>'
+    +'<button class="btn" style="width:100%;margin-top:10px" onclick="copyMessage(\'msg-text\')">📋 '+esc(s.msgCopy)+'</button></section>';
+}
+function legacyCopy(text){
+  try{
+    var ta=document.createElement("textarea"); ta.value=text; ta.setAttribute("readonly","");
+    ta.style.position="fixed"; ta.style.opacity="0"; ta.style.top="-1000px";
+    document.body.appendChild(ta); ta.select(); if(ta.setSelectionRange) ta.setSelectionRange(0,text.length);
+    var ok=document.execCommand&&document.execCommand("copy");
+    ta.remove(); return !!ok;
+  }catch(e){ return false; }
+}
+function copyMessage(id){
+  var s=t(), el=document.getElementById(id); if(!el) return;
+  var text=(el.value!=null&&el.value!=="")?el.value:(el.textContent||"");
+  function done(ok){
+    if(!ok){ try{ el.focus(); if(el.select) el.select(); }catch(e){} }
+    toast(ok?s.msgCopied:s.msgCopyFail);
+  }
+  try{
+    if(typeof navigator!=="undefined" && navigator && navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(legacyCopy(text)); });
+      return;
+    }
+  }catch(e){}
+  done(legacyCopy(text));
+}
+
+/* 서류·사진 진위 파일 점검 */
+var docCheckResult=null;
+function fmtBytes(n){ n=Number(n)||0; if(n>=1048576) return (Math.round(n/1048576*10)/10)+" MB"; if(n>=1024) return Math.round(n/1024)+" KB"; return n+" B"; }
+function checkDocFile(input){
+  if(!input||!input.files||!input.files.length) return;
+  var file=input.files[0], box=document.getElementById("doc-result");
+  readHeadTailBytes(file,function(head,tail){
+    var bytes=combineBytes(head,tail);
+    var res=inspectDocumentIntegrity(bytes,{type:file.type,size:file.size});
+    var unitId=(state.view&&state.view.unitId!=null)?state.view.unitId:null;
+    docCheckResult={unitId:unitId,name:file.name||"",size:file.size||0,kind:res.kind,flags:res.flags,creator:res.creator,producer:res.producer};
+    if(box){
+      box.innerHTML='<div class="row" style="gap:6px"><strong>'+esc(file.name||"")+'</strong><span class="dim small">'+esc(fmtBytes(file.size||0))+'</span></div>'
+        +'<div class="row" style="gap:6px;margin-top:6px">'+docBadges(res)+'</div>'
+        +((res.creator||res.producer)?'<p class="dim small" style="margin:6px 0 0">'+esc((res.creator?"Creator: "+res.creator+" · ":"")+(res.producer?"Producer: "+res.producer:""))+'</p>':"")
+        +'<div class="dim small photo-scan-note" style="margin:6px 0 0">'+esc(t().photoScanNote)+'</div>';
+    }
+    input.value="";
+  });
+}
+
+/* 앱 전체 신뢰도·이상치 점검 */
+function integritySummary(unitId){
+  var s=t(), issues=[], u=unitById(unitId);
+  var mi=latestInsp(unitId,"move_in"), mo=latestInsp(unitId,"move_out");
+  if(mi&&mo){
+    [["electric",s.electric],["water",s.water],["gas",s.gas]].forEach(function(pair){
+      var a=meterNum(mi[pair[0]]), b=meterNum(mo[pair[0]]);
+      if(a!=null&&b!=null&&b<a) issues.push({code:"meter",label:s.chkMeterReversal(pair[1],mi[pair[0]],mo[pair[0]])});
+    });
+  }
+  var seen={}, dup=0, photosTotal=0, metaWarn=0;
+  state.inspections.filter(function(x){return x.unitId===unitId;}).forEach(function(insp){
+    roomsOf(insp.id).forEach(function(r){
+      (r.photos||[]).forEach(function(p){
+        var src=String(p&&p.src||"");
+        if(src.indexOf("data:image/svg+xml")===0) return;
+        photosTotal++;
+        var sig=src.length+":"+fnv1aHex(src);
+        if(seen[sig]&&seen[sig]!==r.id) dup++;
+        else if(!seen[sig]) seen[sig]=r.id;
+        var m=p.meta, flags=(m&&m.flags)||[];
+        if(!m||!flags.length||flags.some(function(f){return f!=="genuine";})) metaWarn++;
+      });
+    });
+  });
+  if(dup>0) issues.push({code:"dup",label:s.chkDupPhoto(dup)});
+  var dep=Number(u?u.deposit:0)||0;
+  var deds=state.deductions.filter(function(d){return d.unitId===unitId;});
+  var total=deds.reduce(function(n,d){return n+Number(d.amount||0);},0);
+  if(dep>0 && total>dep) issues.push({code:"ded",label:s.chkDedOver(total,dep)});
+  else if(dep>0 && total>0 && total*2>=dep) issues.push({code:"ded",label:s.chkDedHigh(Math.round(total/dep*100))});
+  deds.forEach(function(d){
+    if(d.dep){
+      var fair=calcDepreciation(d.dep.cost,d.dep.used,d.dep.life);
+      if(Number(d.amount||0)>fair) issues.push({code:"ded",label:s.chkDepOvercharge(Number(d.amount||0),fair)});
+    }
+  });
+  if(metaWarn>0) issues.push({code:"meta",label:s.chkMetaWarn(metaWarn,photosTotal)});
+  if(docCheckResult && docCheckResult.unitId===unitId && (docCheckResult.flags||[]).some(function(f){return f!=="clean"&&f!=="genuine";})) issues.push({code:"doc",label:s.chkDocWarn});
+  var sealChecked=0, sealMismatch=0;
+  state.inspections.filter(function(x){return x.unitId===unitId&&(x.sealFp||x.hash);}).forEach(function(insp){
+    var sc=sealCheck(insp);
+    if(sc.checked){ sealChecked++; if(!sc.ok) sealMismatch++; }
+  });
+  if(sealMismatch>0) issues.push({code:"seal",label:s.chkSealBroken(sealMismatch)});
+  return {unitId:unitId,issues:issues,sealChecked:sealChecked,sealMismatch:sealMismatch,photosTotal:photosTotal,metaWarn:metaWarn};
+}
+function integrityCardHtml(unitId){
+  var s=t(), r=integritySummary(unitId);
+  var html='<section class="card integrity'+(r.issues.length?'':' ok')+'">'
+    +'<div class="row" style="justify-content:space-between"><h3 style="margin:0">🛡 '+esc(s.integrityTitle)+'</h3>'
+    +(r.issues.length?'<span class="badge warn">'+esc(s.integrityIssues(r.issues.length))+'</span>':'<span class="badge ok">'+esc(s.integrityOk)+'</span>')+'</div>';
+  if(r.issues.length){
+    html+='<ul class="integrity-list">'+r.issues.map(function(it){
+      return '<li><span class="badge warn">'+esc(s.flagWord)+'</span><span>'+esc(it.label)+'</span></li>';
+    }).join("")+'</ul>';
+  }else{
+    html+='<p class="dim small" style="margin:8px 0 0">'+esc(s.integrityPassNote)+'</p>';
+  }
+  if(r.sealChecked && !r.sealMismatch) html+='<p class="small" style="margin:8px 0 0"><span class="badge ok">'+esc(s.sealVerified)+'</span></p>';
+  return html+'</section>';
+}
+
+/* ---------- 7) 화면 그리기 ---------- */
+function go(view){ state.view=view; render(); window.scrollTo(0,0); }
+
+function render(){
+  var s=t(), v=state.view, html="";
+  html+='<div class="topbar"><div class="logo"><img class="brand-icon" src="'+BRAND_ICON+'" alt="" width="34" height="34"><div class="logo-text">'+esc(s.brand)+'<span>'+esc(s.tagline)+'</span></div></div><div class="spacer"></div>'
+    +'<div class="seg" role="group" aria-label="Language">'
+    +'<button class="chip-btn'+(state.lang==="ko"?" on":"")+'" onclick="setLang(\'ko\')">한국어</button>'
+    +'<button class="chip-btn'+(state.lang==="en"?" on":"")+'" onclick="setLang(\'en\')">EN</button></div>'
+    +'<div class="seg" role="group" aria-label="Currency">'
+    +'<button class="chip-btn'+(state.currency==="KRW"?" on":"")+'" onclick="setCurrency(\'KRW\')">₩ 원</button>'
+    +'<button class="chip-btn'+(state.currency==="USD"?" on":"")+'" onclick="setCurrency(\'USD\')">$ USD</button></div></div>';
+  var navName=(v.name==="repairs")?"repairs":(v.name==="plans")?"plans":"home";
+  html+='<nav class="nav">'
+    +'<button class="'+(navName==="home"?"on":"")+'" onclick="go({name:\'home\'})">'+esc(s.units)+'</button>'
+    +'<button class="'+(navName==="repairs"?"on":"")+'" onclick="go({name:\'repairs\'})">'+esc(s.repairs)+'</button>'
+    +'<button class="'+(navName==="plans"?"on":"")+'" onclick="go({name:\'plans\'})">'+esc(s.plans)+'</button></nav>';
+
+  if(v.name==="home") html+=viewHome();
+  else if(v.name==="unit") html+=viewUnit(v.unitId);
+  else if(v.name==="insp") html+=viewInsp(v.inspId);
+  else if(v.name==="tenant") html+=viewTenant(v.inspId);
+  else if(v.name==="compare") html+=viewCompare(v.unitId);
+  else if(v.name==="deposit") html+=viewDeposit(v.unitId);
+  else if(v.name==="repairs") html+=viewRepairs();
+  else if(v.name==="plans") html+=viewPlans();
+  html+=footerHtml();
+  document.getElementById("app").innerHTML=html;
+  if(v.name==="tenant") initSignaturePad();
+}
+function setLang(l){
+  state.lang=l;
+  /* v2.7 — EN ↔ $ USD / 한국어 ↔ ₩ 원 자동 연동 (이후 수동 통화 토글은 자유) */
+  state.currency=(l==="en")?"USD":"KRW";
+  document.documentElement.lang=l; saveSettings(); render();
+}
+function setCurrency(c){ state.currency=c; saveSettings(); render(); }
+
+function viewHome(){
+  var s=t();
+  var awaiting=state.inspections.filter(function(i){return i.status==="awaiting";});
+  var openRepairs=state.repairs.filter(function(r){return r.status!=="done";});
+  var moveOuts=state.units.filter(function(u){return u.status==="moving_out";});
+  var html='<div class="grid cols3">'
+    +statCard(s.statUnits,state.units.length,"goStats('units')")+statCard(s.statAwait,awaiting.length,"goStats('await')",state.awaitOnly)
+    +statCard(s.statRepairs,openRepairs.length,"go({name:'repairs'})")+'</div>';
+  /* 다음 할 일 */
+  var tasks=[];
+  awaiting.forEach(function(i){ var u=unitById(i.unitId);
+    tasks.push({label:s.taskSign,sub:u?u.name:"",act:"go({name:'insp',inspId:"+i.id+"})"}); });
+  state.units.forEach(function(u){
+    var lw=leaseWarn(u);
+    if(lw){
+      var ll=lw.code==="expired"?s.taskLeaseExpired:(lw.code==="today"?s.taskLeaseToday:s.taskLeaseSoon(lw.days));
+      tasks.push({label:ll,sub:u.name+" · "+s.leaseEnds+" "+u.leaseEnd,act:"go({name:'unit',unitId:"+u.id+"})"});
+    }
+    var ins=state.inspections.filter(function(i){return i.unitId===u.id;});
+    if(ins.some(function(i){return i.type==="move_out"&&i.status==="draft";}))
+      tasks.push({label:s.taskMoveOut,sub:u.name,act:"go({name:'unit',unitId:"+u.id+"})"});
+    else if(u.status!=="vacant"&&!ins.some(function(i){return i.type==="move_in";}))
+      tasks.push({label:s.taskMoveIn,sub:u.name,act:"go({name:'unit',unitId:"+u.id+"})"});
+  });
+  openRepairs.forEach(function(r){ var u=unitById(r.unitId);
+    tasks.push({label:s.taskRepair+": "+r.title,sub:u?u.name:"",act:"go({name:'repairs'})"}); });
+  html+='<section class="card" style="margin-top:14px"><h2>'+esc(s.nextTasks)+'</h2>';
+  if(!tasks.length) html+='<p class="dim" style="margin:0">'+esc(s.noTasks)+'</p>';
+  tasks.forEach(function(task){
+    html+='<div class="row" style="justify-content:space-between;border-top:1px solid var(--border);padding:.6rem 0">'
+      +'<div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>'+esc(task.label)+'</strong><div class="dim small">'+esc(task.sub)+'</div></div>'
+      +'<button class="btn sub" onclick="'+task.act+'">'+esc(s.open)+'</button></div>';
+  });
+  html+='</section>';
+  /* 호실 목록 + 검색 */
+  html+='<div class="row" style="justify-content:space-between;margin:18px 0 10px"><h2 style="margin:0">'+esc(s.yourUnits)
+    +' <span class="dim small">'+state.units.length+' / '+(planInfo().limit===Infinity?"∞":planInfo().limit)+'</span></h2>'
+    +'<button class="btn" onclick="openAddUnit()">'+esc(s.addUnit)+'</button></div>'
+    +(state.awaitOnly?'<div class="row" style="justify-content:space-between;margin:0 0 10px"><span class="badge warn">'+esc(s.awaitFilter)+'</span><button class="chip-btn" onclick="goStats(\'units\')">'+esc(s.showAll)+'</button></div>':'')
+    +'<div class="field"><input id="search" placeholder="'+esc(s.searchPh)+'" value="'+esc(state.search)+'" oninput="onSearch(this.value)"></div>'
+    +'<div class="grid cols2" id="unit-list">'+unitCardsHtml()+'</div>';
+  if(moveOuts.length) html+='<p class="dim small" style="margin-top:12px">'+esc(s.statMoveOut)+': '+moveOuts.length+'</p>';
+  return html;
+}
+function onSearch(v){
+  state.search=v;
+  var el=document.getElementById("unit-list");
+  if(el) el.innerHTML=unitCardsHtml();
+}
+/* 요약 카드 클릭 이동: 전체 호실(목록으로 스크롤) · 서명 대기(필터) · 열린 수리(수리 탭) */
+function goStats(which){
+  if(which==="repairs"){ go({name:"repairs"}); return; }
+  state.awaitOnly=(which==="await");
+  if(state.view && state.view.name==="home") render(); else go({name:"home"});
+  try{
+    var el=document.getElementById("unit-list");
+    if(el && typeof el.scrollIntoView==="function") el.scrollIntoView({behavior:"smooth",block:"start"});
+  }catch(e){}
+}
+function unitCardsHtml(){
+  var s=t(), q=state.search.trim().toLowerCase();
+  if(!state.units.length) return '<p class="dim small" style="grid-column:1/-1">'+esc(s.noUnits)+'</p>';
+  var units=state.units.filter(function(u){
+    return !q || ((u.name||"")+" "+(u.address||"")+" "+(u.tenant||"")).toLowerCase().indexOf(q)>=0;
+  });
+  if(state.awaitOnly) units=units.filter(function(u){
+    return state.inspections.some(function(i){return i.unitId===u.id&&i.status==="awaiting";});
+  });
+  if(!units.length) return '<p class="dim small" style="grid-column:1/-1">'+esc(state.awaitOnly?s.noAwaitUnits:s.noResult)+'</p>';
+  return units.map(function(u){
+    var cover=coverOf(u.id), lw=leaseWarn(u);
+    return '<article class="card" style="margin:0">'
+      +(cover?'<img class="unit-cover" src="'+esc(cover)+'" alt="'+esc(u.name)+'" onerror="photoFail(this)">':'')
+      +'<div class="row" style="justify-content:space-between;margin-top:10px"><h3 style="margin:0">'+esc(u.name)+'</h3>'
+      +'<div class="unit-badges">'+(lw?'<span class="badge '+lw.level+'">'+esc(lw.label)+'</span>':'')+statusBadge(u)+'</div></div>'
+      +'<p class="dim small" style="margin:.3rem 0">'+esc(u.address)+'</p>'
+      +'<p class="small" style="margin:.3rem 0">'+esc(s.tenant)+': <strong>'+esc(u.tenant||s.noTenant)+'</strong>'
+      +(u.leaseEnd?' · '+esc(s.leaseEnds)+' '+esc(u.leaseEnd):'')+'</p>'
+      +'<p class="small tnum" style="margin:.3rem 0">'+esc(s.deposit)+' '+money(u.deposit)+' · '+esc(s.rent)+' '+money(u.rent)+'</p>'
+      +'<button class="btn" style="width:100%;margin-top:8px" onclick="go({name:\'unit\',unitId:'+u.id+'})">'+esc(s.open)+'</button></article>';
+  }).join("");
+}
+function statCard(label,num,act,on){
+  return '<button type="button" class="card stat-card'+(on?' on':'')+'" style="margin:0" onclick="'+act+'">'
+    +'<div class="dim small">'+esc(label)+'</div><div class="stat-num tnum">'+num+'</div></button>';
+}
+function openAddUnit(){
+  if(state.units.length>=planInfo().limit){ toast(t().limitReached); go({name:"plans"}); return; }
+  openUnitForm(null);
+}
+function unitMoneyField(label,id,valueKrw){
+  var isUsd=(state.currency==="USD");
+  var krw=Number(valueKrw||0)||0;
+  var shown=isUsd?Math.round(krw/KRW_PER_USD):Math.round(krw);
+  var hint="";
+  if(isUsd){
+    hint='<div class="dim small fx-hint" id="'+id+'-hint" style="margin-top:4px">'
+      +esc(krw>0?t().fxHintSaved(krwText(krw)):t().fxHintNow(krwText(0)))+'</div>';
+  }
+  return field(label+(isUsd?" ($ USD)":" (₩)"),
+    '<input id="'+id+'" type="text" inputmode="numeric" autocomplete="off" value="'+esc(fmtNum(shown))+'" data-krw="'+krw+'" data-init="'+shown+'" data-dirty="0" oninput="onMoneyInput(this)" onchange="syncUnitFx()">'+hint);
+}
+function openUnitForm(unit){
+  var s=t(), u=unit||{name:"",address:"",tenant:"",status:"vacant",deposit:0,rent:0,leaseEnd:""};
+  showModal(
+    '<h2>'+esc(unit?s.editUnitTitle:s.addUnitTitle)+'</h2>'
+    +field(s.unitName,'<input id="f-name" value="'+esc(u.name)+'">')
+    +field(s.address,'<input id="f-address" value="'+esc(u.address)+'">')
+    +field(s.tenantName,'<input id="f-tenant" value="'+esc(u.tenant)+'">')
+    +field(s.status,'<select id="f-status">'
+      +opt("vacant",s.vacant,u.status)+opt("occupied",s.occupied,u.status)+opt("moving_out",s.movingOut,u.status)+'</select>')
+    +unitMoneyField(s.deposit,"f-deposit",u.deposit)
+    +unitMoneyField(s.rent,"f-rent",u.rent)
+    +field(s.leaseEnd,'<input id="f-leaseEnd" type="date" value="'+esc(u.leaseEnd||"")+'">')
+    +'<div class="row modal-actions"><button class="btn" onclick="saveUnit('+(unit?unit.id:"null")+')">'+esc(s.save)+'</button>'
+    +'<button class="btn sub" onclick="closeModal()">'+esc(s.cancel)+'</button></div>'
+    +(unit?'<button class="btn danger" style="width:100%;margin-top:10px" onclick="deleteUnit('+unit.id+')">'+esc(s.deleteUnit)+'</button>':'')
+  );
+}
+function parseMoneyInput(v){ var d=String(v==null?"":v).replace(/[^0-9]/g,""); if(!d) return 0; var n=Number(d); return isFinite(n)?Math.max(0,Math.round(n)):0; }
+function onMoneyInput(el){
+  if(!el) return;
+  var d=String(el.value||"").replace(/[^0-9]/g,"").replace(/^0+(?=\d)/,"");
+  el.value=d?fmtNum(Number(d)):"";
+  try{ if(el.setAttribute) el.setAttribute("data-dirty","1"); }catch(e){}
+  var hint=document.getElementById(el.id+"-hint");
+  if(hint && state.currency==="USD") hint.textContent=t().fxHintNow(krwText(parseMoneyInput(el.value)*KRW_PER_USD));
+}
+function syncUnitFx(){
+  if(state.currency!=="USD") return;
+  ["f-deposit","f-rent"].forEach(function(id){
+    var el=document.getElementById(id); if(!el) return;
+    var dirty=false; try{ dirty=!!(el.getAttribute && el.getAttribute("data-dirty")==="1"); }catch(e){}
+    var hint=document.getElementById(id+"-hint"); if(!hint||!dirty) return;
+    hint.textContent=t().fxHintNow(krwText(parseMoneyInput(el.value)*KRW_PER_USD));
+  });
+}
+function unitMoneyValue(inputId, existingKrw){
+  var el=document.getElementById(inputId);
+  var n=parseMoneyInput(el?el.value:"");
+  if(state.currency==="USD"){
+    var dirty=false; try{ dirty=!!(el && el.getAttribute && el.getAttribute("data-dirty")==="1"); }catch(e){}
+    if(!dirty && existingKrw!=null) return Number(existingKrw)||0;
+    return Math.round(n*KRW_PER_USD);
+  }
+  return n;
+}
+function field(label,inner){ return '<div class="field"><label>'+esc(label)+'</label>'+inner+'</div>'; }
+function opt(v,label,cur){ return '<option value="'+v+'"'+(v===cur?" selected":"")+'>'+esc(label)+'</option>'; }
+function val(id){ var el=document.getElementById(id); return el?el.value.trim():""; }
+function saveUnit(id){
+  var ex=id?unitById(id):null;
+  var data={name:val("f-name")||"새 호실",address:val("f-address"),tenant:val("f-tenant"),
+    status:val("f-status"),deposit:unitMoneyValue("f-deposit",ex?ex.deposit:null),rent:unitMoneyValue("f-rent",ex?ex.rent:null),leaseEnd:val("f-leaseEnd")};
+  if(id){ var u=unitById(id); if(u){ for(var k in data) u[k]=data[k]; } }
+  else { data.id=nextId(); state.units.push(data); }
+  saveUnits();
+  closeModal(); toast(t().saved); render();
+}
+function deleteUnit(id){
+  var inspIds=state.inspections.filter(function(i){return i.unitId===id;}).map(function(i){return i.id;});
+  state.rooms.forEach(function(r){ if(inspIds.indexOf(r.inspId)>=0) lsDel(photoKey(r.id)); });
+  state.units=state.units.filter(function(u){return u.id!==id;});
+  state.inspections=state.inspections.filter(function(i){return i.unitId!==id;});
+  state.rooms=state.rooms.filter(function(r){return inspIds.indexOf(r.inspId)<0;});
+  state.deductions=state.deductions.filter(function(d){return d.unitId!==id;});
+  state.repairs=state.repairs.filter(function(r){return r.unitId!==id;});
+  saveUnits(); saveInspections(); saveRooms(); saveDeductions(); saveRepairs();
+  closeModal(); go({name:"home"});
+}
+function showModal(inner){
+  closeModal();
+  var bg=document.createElement("div"); bg.className="modal-bg"; bg.id="modal-bg";
+  bg.innerHTML='<div class="modal" role="dialog" aria-modal="true">'+inner+'</div>';
+  bg.addEventListener("click",function(e){ if(e.target===bg) closeModal(); });
+  document.body.appendChild(bg);
+}
+function closeModal(){ var el=document.getElementById("modal-bg"); if(el) el.remove(); }
+
+function backBar(title,right){
+  return '<div class="row" style="justify-content:space-between;margin-bottom:14px">'
+    +'<button class="btn sub" onclick="go({name:\'home\'})">'+esc(t().back)+'</button>'
+    +'<h2 style="margin:0;flex:1;text-align:center">'+esc(title)+'</h2><div>'+(right||"")+'</div></div>';
+}
+function viewUnit(unitId){
+  var s=t(), u=unitById(unitId);
+  if(!u) return '<section class="card">'+esc(s.noTasks)+'</section>';
+  var ins=state.inspections.filter(function(i){return i.unitId===unitId;});
+  var lwU=leaseWarn(u);
+  var html=backBar(u.name,(lwU?'<span class="badge '+lwU.level+'">'+esc(lwU.label)+'</span> ':'')+statusBadge(u));
+  html+='<section class="card"><p class="dim small" style="margin:0 0 6px">'+esc(u.address)+'</p>'
+    +'<p style="margin:0">'+esc(s.tenant)+': <strong>'+esc(u.tenant||s.noTenant)+'</strong>'
+    +(u.leaseEnd?' · '+esc(s.leaseEnds)+' '+esc(u.leaseEnd):'')+'</p>'
+    +'<p class="tnum" style="margin:6px 0 12px">'+esc(s.deposit)+' <strong>'+money(u.deposit)+'</strong> · '+esc(s.rent)+' <strong>'+money(u.rent)+'</strong></p>'
+    +'<button class="btn sub" onclick="openUnitForm(unitById('+u.id+'))">✎ '+esc(s.edit)+'</button></section>';
+  /* 점검 카드 */
+  ["move_in","move_out"].forEach(function(type){
+    var i=ins.filter(function(x){return x.type===type;})[0];
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'
+      +esc(type==="move_in"?s.moveIn:s.moveOut)+'</h3>'+(i?inspBadge(i):'<span class="badge dim">—</span>')+'</div>';
+    if(i){
+      var photoCount=roomsOf(i.id).reduce(function(n,r){return n+r.photos.length;},0);
+      html+='<p class="dim small">'+esc(i.date)+' · '+esc(s.inspector)+' '+esc(i.inspector)+' · 📷 '+photoCount+'</p>'
+        +'<button class="btn" style="width:100%" onclick="go({name:\'insp\',inspId:'+i.id+'})">'+esc(s.open)+'</button>';
+    }else{
+      html+='<button class="btn" style="width:100%;margin-top:10px" onclick="createInsp('+u.id+',\''+type+'\')">＋ '
+        +esc(type==="move_in"?s.moveIn:s.moveOut)+'</button>';
+    }
+    html+='</section>';
+  });
+  html+='<div class="grid cols2">'
+    +'<button class="btn sub" style="min-height:52px" onclick="go({name:\'compare\',unitId:'+u.id+'})">'+esc(s.compare)+'</button>'
+    +'<button class="btn sub" style="min-height:52px" onclick="go({name:\'deposit\',unitId:'+u.id+'})">'+esc(s.depositReport)+'</button></div>';
+  return html;
+}
+function createInsp(unitId,type){
+  var today=new Date().toISOString().slice(0,10), s=t();
+  var insp={id:nextId(),unitId:unitId,type:type,status:"draft",date:today,inspector:"",
+    electric:"",water:"",gas:"",notes:"",signedBy:"",signedAt:"",requestedAt:"",hash:"",objection:"",sig:"",
+    history:[{event:"created",at:fullStamp(),detail:""}]};
+  state.inspections.push(insp);
+  [s.roomLiving,s.roomKitchen,s.roomBath].forEach(function(name){
+    state.rooms.push({id:nextId(),inspId:insp.id,name:name,condition:"good",memo:"",photos:[]});
+  });
+  saveInspections(); saveRooms();
+  go({name:"insp",inspId:insp.id});
+}
+
+function viewInsp(inspId){
+  var s=t(), i=inspById(inspId);
+  if(!i) return '<section class="card">'+esc(s.noTasks)+'</section>';
+  var u=unitById(i.unitId), locked=(i.status==="awaiting"||i.status==="signed");
+  var html='<div class="row" style="justify-content:space-between;margin-bottom:14px">'
+    +'<button class="btn sub" onclick="go({name:\'unit\',unitId:'+i.unitId+'})">'+esc(s.back)+'</button>'
+    +'<h2 style="margin:0;flex:1;text-align:center">'+esc((u?u.name:"")+" · "+(i.type==="move_in"?s.moveIn:s.moveOut))+'</h2>'
+    +inspBadge(i)+'</div>';
+  var prog=inspProgress(i);
+  html+=sealBrokenCard(i);
+  html+='<section class="card progress-card"><div class="progress-top"><span class="label">'+esc(s.progressLabel)+'</span>'
+    +'<span class="value tnum">'+esc(s.progressDone)+' '+prog.done+'/'+prog.total+' · '+prog.pct+'%</span></div>'
+    +'<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+prog.pct+'"><span style="width:'+prog.pct+'%"></span></div></section>';
+  if(!locked){
+    var qd=(quickDraft.inspId===i.id)?quickDraft.text:"";
+    html+='<section class="card no-print"><h3>📝 '+esc(s.quickTitle)+'</h3><p class="dim small" style="margin:0 0 8px">'+esc(s.quickHint)+'</p>'
+      +'<div class="row" style="align-items:stretch"><input id="quick-note" style="flex:1;min-width:160px" placeholder="'+esc(s.quickPh)+'" value="'+esc(qd)+'">'
+      +'<button class="btn" onclick="previewQuickNote('+i.id+')">'+esc(s.quickPreviewBtn)+'</button></div>'
+      +quickPreviewHtml(i)+'</section>';
+  }
+  if(locked){
+    var isSigned=(i.status==="signed");
+    html+='<section class="card" style="background:'+(isSigned?'var(--ok-bg)':'var(--warn-bg)')+'"><strong>🔒 '+esc(isSigned?s.lockedBanner:s.awaitingBanner)+'</strong>';
+    if(!isSigned) html+='<p class="small" style="margin:6px 0 0">'+esc(s.awaitingBanner2)+'</p>';
+    if(!isSigned && i.requestedAt) html+='<p class="small" style="margin:6px 0 0">'+esc(s.requestedAt)+': '+esc(i.requestedAt)+'</p>';
+    if(isSigned){
+      html+='<p class="small" style="margin:6px 0 0">'+esc(s.signedBy)+': '+esc(i.signedBy)+' · '+esc(i.signedAt)+'</p>'
+        +(i.objection?'<p class="small" style="margin:6px 0 0">'+esc(s.objection)+': '+esc(i.objection)+'</p>':'')
+        +(i.sig?'<img class="sig-img" src="'+esc(i.sig)+'" alt="'+esc(s.sigPreviewBadge)+'">':'')
+        +sealHtml(i)
+        +'<p class="small dim" style="margin:6px 0 0">'+esc(s.sigPreviewBadge)+'</p>';
+    }
+    if(i.hash) html+='<p class="small" style="margin:6px 0 0"><strong>'+esc(s.hashLabel)+':</strong> <code style="word-break:break-all">'+esc(i.hash)+'</code></p>';
+    if(isSigned) html+='<p class="small dim legal-foot" style="margin:8px 0 0">'+esc(s.sealLegal)+'</p>';
+    html+='</section>';
+  }
+  /* 점검 정보 */
+  html+='<section class="card"><h3>'+esc(s.meters)+'</h3><div class="grid cols3 insp-meta">'
+    +metaField(s.inspDate,"date",i.date,"date",locked)
+    +metaField(s.inspector,"inspector",i.inspector,"text",locked)
+    +metaField(s.electric,"electric",i.electric,"text",locked)
+    +metaField(s.water,"water",i.water,"text",locked)
+    +metaField(s.gas,"gas",i.gas,"text",locked)
+    +'</div>'+field(s.notes,'<textarea id="m-notes" rows="2" '+(locked?"disabled":"")+' onchange="setMeta('+i.id+',\'notes\',this.value)">'+esc(i.notes)+'</textarea>')
+    +'</section>';
+  /* 방별 기록 */
+  html+='<h2>'+esc(s.rooms)+'</h2>';
+  roomsOf(i.id).forEach(function(r){
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(r.name)+'</h3>'+condBadge(r.condition)+'</div>'
+      +'<div class="grid cols2" style="margin:10px 0">';
+    if(!r.photos.length) html+='<div class="photo placeholder">'+esc(s.noPhoto)+'</div>';
+    r.photos.forEach(function(p,idx){
+      html+='<figure style="margin:0"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(p.caption||r.name)+'" onerror="photoFail(this)">'
+        +'<figcaption class="dim small" style="margin-top:4px">'+esc(p.caption||"")+(p.takenAt?' · '+esc(p.takenAt):'')
+        +'<div class="photo-meta">'+photoBadges(p)+'</div>'
+        +photoScanNoteHtml(p)
+        +(locked?' · 🔒':' <button class="chip-btn" onclick="deletePhoto('+r.id+','+idx+')">'+esc(s.deletePhoto)+'</button>')
+        +'</figcaption></figure>';
+    });
+    html+='</div>';
+    if(!locked){
+      html+='<div class="field"><label>'+esc(s.condition)+'</label><select onchange="setRoom('+r.id+',\'condition\',this.value)">'
+        +opt("good",s.good,r.condition)+opt("fair",s.fair,r.condition)
+        +opt("damaged",s.damaged,r.condition)+opt("needs_repair",s.needsRepair,r.condition)+'</select></div>'
+        +field(s.memo,'<textarea rows="2" placeholder="'+esc(s.memoPh)+'" onchange="setRoom('+r.id+',\'memo\',this.value)">'+esc(r.memo)+'</textarea>')
+        +'<label class="btn sub file-btn">📷 '+esc(s.addPhoto)
+        +'<input type="file" accept="image/*" multiple style="display:none" onchange="addPhotos('+r.id+',this)"></label>';
+    }else if(r.memo){
+      html+='<p class="small" style="margin:0">'+esc(s.memo)+': '+esc(r.memo)+'</p>';
+    }
+    html+='</section>';
+  });
+  html+='<p class="dim small no-print" style="margin:0 0 12px">'+esc(s.photoNote)+'</p>';
+  if(!locked){
+    html+='<div class="row"><button class="btn sub" onclick="addRoom('+i.id+')">'+esc(s.addRoom)+'</button>'
+      +'<button class="btn" style="flex:1" onclick="sendForSign('+i.id+')">'+esc(s.sendSign)+'</button></div>';
+  }else if(i.status==="awaiting"){
+    html+='<div class="row"><button class="btn sub" style="flex:1" onclick="go({name:\'tenant\',inspId:'+i.id+'})">'+esc(s.previewTenant)+'</button>'
+      +'<button class="btn danger" style="flex:1" onclick="cancelRequest('+i.id+')">'+esc(s.cancelRequest)+'</button></div>';
+  }
+  var h=historyOf(i);
+  if(h.length){
+    html+='<section class="card"><h3>'+esc(s.historyLabel)+'</h3>';
+    h.forEach(function(e){
+      html+='<div class="small" style="border-top:1px solid var(--border);padding:.4rem 0"><strong>'+esc(histLabel(e.event))+'</strong>'
+        +'<span class="dim"> · '+esc(e.at)+'</span>'+(e.detail?' — '+esc(e.detail):'')+'</div>';
+    });
+    html+='</section>';
+  }
+  return html;
+}
+function metaField(label,key,value,type,locked){
+  return '<div class="field'+(type==="date"?' field-date':'')+'"><label>'+esc(label)+'</label>'
+    +'<input type="'+type+'" value="'+esc(value||"")+'" '+(locked?"disabled":"")
+    +' onchange="setMetaCurrent(\''+key+'\',this.value)"></div>';
+}
+function setMetaCurrent(key,value){ setMeta(state.view.inspId,key,value); }
+function setMeta(inspId,key,value){
+  var i=inspById(inspId);
+  if(i&&i.status==="draft"){ i[key]=value; addHistory(i,"edited",""); saveInspections(); }
+}
+function setRoom(roomId,key,value){
+  var r=state.rooms.filter(function(x){return x.id===roomId;})[0];
+  if(!r) return;
+  var i=inspById(r.inspId);
+  if(i&&(i.status==="awaiting"||i.status==="signed")) return;
+  r[key]=value; if(i){ addHistory(i,"edited",""); saveInspections(); }
+  saveRooms(); if(key==="condition") render();
+}
+function addRoom(inspId){ promptRoomName(); }
+function promptRoomName(){
+  var s=t();
+  showModal('<h2>'+esc(s.addRoom.replace("＋ ",""))+'</h2>'
+    +field(s.roomName,'<input id="room-name" placeholder="'+esc(s.roomPh)+'">')
+    +'<div class="row"><button class="btn" style="flex:1" onclick="confirmAddRoom()">'+esc(s.save)+'</button>'
+    +'<button class="btn sub" onclick="closeModal()">'+esc(s.cancel)+'</button></div>');
+}
+function confirmAddRoom(){
+  var name=val("room-name"); if(!name){ closeModal(); return; }
+  var i=inspById(state.view.inspId);
+  if(!i||i.status!=="draft"){ closeModal(); return; }
+  state.rooms.push({id:nextId(),inspId:i.id,name:name,condition:"good",memo:"",photos:[]});
+  addHistory(i,"edited",""); saveInspections();
+  saveRooms(); closeModal(); render();
+}
+/* 업로드 사진: 최대 1000px JPEG로 축소해 저장 */
+function resizeImage(file, cb){
+  var reader=new FileReader();
+  reader.onload=function(){
+    var raw=reader.result;
+    var img=new Image();
+    img.onload=function(){
+      try{
+        var w=img.naturalWidth||img.width, h=img.naturalHeight||img.height;
+        var scale=Math.min(1,1000/Math.max(w,h));
+        var cw=Math.max(1,Math.round(w*scale)), ch=Math.max(1,Math.round(h*scale));
+        var cv=document.createElement("canvas"); cv.width=cw; cv.height=ch;
+        var cx=cv.getContext("2d"); cx.fillStyle="#ffffff"; cx.fillRect(0,0,cw,ch);
+        cx.drawImage(img,0,0,cw,ch);
+        cb(cv.toDataURL("image/jpeg",0.72));
+      }catch(e){ cb(String(raw).length<400000?raw:null); }
+    };
+    img.onerror=function(){ cb(String(raw).length<400000?raw:null); };
+    img.src=raw;
+  };
+  reader.onerror=function(){ cb(null); };
+  reader.readAsDataURL(file);
+}
+function addPhotos(roomId,input){
+  var r=state.rooms.filter(function(x){return x.id===roomId;})[0];
+  if(!r||!input.files||!input.files.length) return;
+  var insp=inspById(r.inspId);
+  if(insp&&insp.status!=="draft") return;
+  var files=Array.prototype.slice.call(input.files);
+  var done=0, added=0, failed=0, before=r.photos.length;
+  input.value="";
+  files.forEach(function(file){
+    var img=undefined, head=undefined, counted=false;
+    function maybeFinish(){
+      if(counted || img===undefined || head===undefined) return;
+      counted=true; done++;
+      if(img){
+        var meta=null;
+        if(head) meta=inspectPhotoIntegrity(head,{type:file.type,size:file.size,inspectionDate:insp?insp.date:""});
+        var exifDay=(meta&&/^\d{4}-\d{2}-\d{2}$/.test(meta.date||""))?meta.date:"";
+        var lm=Number(file.lastModified);
+        var fallbackDay=new Date(isFinite(lm)&&lm>0?lm:Date.now()).toISOString().slice(0,10);
+        r.photos.push({src:img,caption:file.name,takenAt:exifDay||fallbackDay,
+          meta:meta?{flags:meta.flags,date:meta.date,make:meta.make,model:meta.model}:null});
+        added++;
+      }else{ failed++; }
+      if(done===files.length){
+        if(added){
+          if(!savePhotos(r.id)){ r.photos.length=before; }
+          else if(insp){ addHistory(insp,"edited",""); saveInspections(); }
+        }
+        if(failed) toast(t().photoFail);
+        render();
+      }
+    }
+    resizeImage(file,function(dataUrl){ img=dataUrl; maybeFinish(); });
+    readHeadBytes(file,function(bytes){ head=bytes; maybeFinish(); });
+  });
+}
+function deletePhoto(roomId,idx){
+  var r=state.rooms.filter(function(x){return x.id===roomId;})[0];
+  if(!r) return;
+  var insp=inspById(r.inspId);
+  if(insp&&(insp.status==="awaiting"||insp.status==="signed")) return;
+  r.photos.splice(idx,1); savePhotos(roomId);
+  if(insp){ addHistory(insp,"edited",""); saveInspections(); }
+  render();
+}
+function sendForSign(inspId){
+  var i=inspById(inspId);
+  if(i&&i.status==="draft"){
+    i.status="awaiting"; i.requestedAt=fullStamp();
+    addHistory(i,"requested",""); saveInspections();
+  }
+  go({name:"tenant",inspId:inspId});
+}
+function cancelRequest(inspId){
+  var i=inspById(inspId);
+  if(i&&i.status==="awaiting"){
+    i.status="draft"; addHistory(i,"canceled",""); saveInspections();
+    toast(t().cancelRequested);
+  }
+  render();
+}
+
+/* ---------- 8) 세입자 서명 화면 (기기 내 기록 서명) ---------- */
+var signState={drawing:false,hasInk:false};
+function viewTenant(inspId){
+  var s=t(), i=inspById(inspId);
+  if(!i) return '<section class="card">'+esc(s.noTasks)+'</section>';
+  var u=unitById(i.unitId);
+  var html='<div class="row" style="margin-bottom:14px"><button class="btn sub" onclick="go({name:\'insp\',inspId:'+i.id+'})">'+esc(s.back)+'</button></div>'
+    +'<section class="card"><h2>'+esc(s.tenantTitle)+'</h2><p class="dim">'+esc(s.tenantIntro)+'</p>'
+    +'<p><strong>'+esc(u?u.name:"")+'</strong> · '+esc(i.type==="move_in"?s.moveIn:s.moveOut)+' · '+esc(i.date)+'</p></section>';
+  html+=sealBrokenCard(i);
+  roomsOf(i.id).forEach(function(r){
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(r.name)+'</h3>'+condBadge(r.condition)+'</div>';
+    if(r.photos.length){
+      html+='<div class="grid cols2" style="margin:10px 0">';
+      r.photos.forEach(function(p){
+        html+='<figure style="margin:0"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(p.caption||r.name)+'" onerror="photoFail(this)">'
+          +'<figcaption class="dim small" style="margin-top:4px">'+esc(p.caption||"")+(p.takenAt?' · '+esc(p.takenAt):'')+'<div class="photo-meta">'+photoBadges(p)+'</div>'+photoScanNoteHtml(p)+'</figcaption></figure>';
+      });
+      html+='</div>';
+    }
+    if(r.memo) html+='<p class="small" style="margin:0">'+esc(r.memo)+'</p>';
+    html+='</section>';
+  });
+  if(i.status==="signed"){
+    html+='<section class="card" style="background:var(--ok-bg)"><strong>🔒 '+esc(s.signed)+'</strong>'
+      +'<p class="small">'+esc(s.signedBy)+': '+esc(i.signedBy)+' · '+esc(i.signedAt)+'</p>'
+      +(i.objection?'<p class="small">'+esc(s.objection)+': '+esc(i.objection)+'</p>':'')
+      +(i.sig?'<img class="sig-img" src="'+esc(i.sig)+'" alt="'+esc(s.sigPreviewBadge)+'">':'')
+      +sealHtml(i)
+      +'<p class="small dim" style="margin:6px 0 0">'+esc(s.sigPreviewBadge)+'</p>'
+      +'<p class="small dim legal-foot" style="margin:8px 0 0">'+esc(s.sealLegal)+'</p></section>';
+  }else{
+    html+='<section class="card"><p class="small dim" style="margin:0 0 10px">'+esc(s.previewSignNote)+'</p><p>'+esc(s.agree)+'</p>'
+      +field(s.objection,'<textarea id="objection" rows="2" placeholder=""></textarea>')
+      +field(s.yourName,'<input id="sign-name" autocomplete="name">')
+      +'<label>'+esc(s.signHere)+'</label><canvas class="sign" id="sign-pad" width="800" height="360"></canvas>'
+      +'<div class="row" style="margin-top:12px"><button class="btn sub" onclick="clearSign()">'+esc(s.clear)+'</button>'
+      +'<button class="btn" style="flex:1;min-height:52px" onclick="submitSign('+i.id+')">'+esc(s.signLock)+'</button></div></section>';
+  }
+  return html;
+}
+function initSignaturePad(){
+  var cv=document.getElementById("sign-pad"); if(!cv) return;
+  signState.hasInk=false;
+  var ctx=cv.getContext("2d"); ctx.lineWidth=3; ctx.lineCap="round"; ctx.strokeStyle="#16232e";
+  function pos(e){
+    var r=cv.getBoundingClientRect();
+    return {x:(e.clientX-r.left)*cv.width/r.width, y:(e.clientY-r.top)*cv.height/r.height};
+  }
+  cv.addEventListener("pointerdown",function(e){
+    e.preventDefault();
+    signState.drawing=true; var p=pos(e); ctx.beginPath(); ctx.moveTo(p.x,p.y);
+    try{ cv.setPointerCapture(e.pointerId); }catch(_e){}
+  });
+  cv.addEventListener("pointermove",function(e){
+    if(!signState.drawing) return; var p=pos(e); ctx.lineTo(p.x,p.y); ctx.stroke(); signState.hasInk=true;
+  });
+  cv.addEventListener("pointerup",function(){ signState.drawing=false; });
+  cv.addEventListener("pointercancel",function(){ signState.drawing=false; });
+}
+function clearSign(){
+  var cv=document.getElementById("sign-pad"); if(!cv) return;
+  cv.getContext("2d").clearRect(0,0,cv.width,cv.height); signState.hasInk=false;
+}
+function signatureDataUrl(cv){
+  try{
+    var out=document.createElement("canvas"); out.width=cv.width; out.height=cv.height;
+    var cx=out.getContext("2d"); cx.fillStyle="#ffffff"; cx.fillRect(0,0,out.width,out.height);
+    cx.drawImage(cv,0,0);
+    return out.toDataURL("image/jpeg",0.62);
+  }catch(e){ return ""; }
+}
+function submitSign(inspId){
+  var s=t(), i=inspById(inspId); if(!i) return;
+  if(i.status!=="awaiting"){ toast(i.status==="signed"?s.alreadySigned:s.signNotRequested); return; }
+  var name=val("sign-name");
+  if(!name){ toast(s.nameReq); return; }
+  if(!signState.hasInk){ toast(s.signReq); return; }
+  var cv=document.getElementById("sign-pad");
+  i.status="signed"; i.signedBy=name;
+  i.signedAt=fullStamp();
+  i.objection=val("objection");
+  i.sig=cv?signatureDataUrl(cv):"";
+  i.sealFp=recordFingerprint(i);
+  var snap=snapshotString(i);
+  hashString(snap,function(hex){
+    i.hash=hex; addHistory(i,"signed",""); saveInspections();
+    toast(s.signed); go({name:"insp",inspId:inspId});
+  });
+}
+
+/* ---------- 9) 비교 / 보증금 / 수리 / 요금제 ---------- */
+function latestInsp(unitId,type){
+  var list=state.inspections.filter(function(i){return i.unitId===unitId&&i.type===type;});
+  return list.length?list[list.length-1]:null;
+}
+function viewCompare(unitId){
+  var s=t(), u=unitById(unitId);
+  var mi=latestInsp(unitId,"move_in"), mo=latestInsp(unitId,"move_out");
+  var html='<div class="row" style="margin-bottom:14px"><button class="btn sub" onclick="go({name:\'unit\',unitId:'+unitId+'})">'+esc(s.back)+'</button></div>'
+    +'<h2>'+esc(s.compareTitle)+' — '+esc(u?u.name:"")+'</h2><p class="dim">'+esc(s.compareHelp)+'</p>';
+  if(!mi||!mo){
+    if(!mi) return html+'<section class="card compare-empty"><h3 style="margin:0 0 6px">'+esc(s.compareNoMoveIn)+'</h3>'
+      +'<p class="dim small" style="margin:0 0 10px">'+esc(s.compareNoMoveInHint)+'</p>'
+      +'<button class="btn" style="width:100%;min-height:52px" onclick="createInsp('+unitId+',\'move_in\')">＋ '+esc(s.startMoveInBtn)+'</button></section>';
+    return html+'<section class="card compare-empty"><h3 style="margin:0 0 6px">'+esc(s.compareNoMoveOut)+'</h3>'
+      +'<p class="dim small" style="margin:0 0 10px">'+esc(s.compareNoMoveOutHint)+'</p>'
+      +'<button class="btn" style="width:100%;min-height:52px" onclick="createInsp('+unitId+',\'move_out\')">＋ '+esc(s.startMoveOutBtn)+'</button></section>';
+  }
+  html+=integrityCardHtml(unitId);
+  /* 계량기 사용량 (퇴거 − 입주) */
+  html+='<section class="card"><h3>'+esc(s.meterDelta)+'</h3><table><tr><th></th><th>'+esc(s.meterIn)+'</th><th>'+esc(s.meterOut)+'</th><th>'+esc(s.meterUse)+'</th></tr>';
+  [["electric",s.electric],["water",s.water],["gas",s.gas]].forEach(function(pair){
+    var a=meterNum(mi[pair[0]]), b=meterNum(mo[pair[0]]);
+    var delta=(a!=null&&b!=null)?(b-a):null;
+    html+='<tr><td>'+esc(pair[1])+'</td><td class="tnum">'+esc(mi[pair[0]]||s.noValue)+'</td><td class="tnum">'+esc(mo[pair[0]]||s.noValue)+'</td>'
+      +'<td class="tnum"><strong>'+(delta==null?esc(s.noValue):(delta>0?"+":"")+String(delta).replace(/\B(?=(\d{3})+(?!\d))/g,",")) +'</strong></td></tr>';
+  });
+  html+='</table></section>';
+  var names={};
+  roomsOf(mi.id).concat(roomsOf(mo.id)).forEach(function(r){ names[r.name]=true; });
+  Object.keys(names).forEach(function(name){
+    var a=roomsOf(mi.id).filter(function(r){return r.name===name;})[0];
+    var b=roomsOf(mo.id).filter(function(r){return r.name===name;})[0];
+    var badge="";
+    if(a&&b){
+      var ra=condRank(a.condition), rb=condRank(b.condition);
+      badge = rb>ra ? '<span class="badge bad">'+esc(s.worsened)+'</span>'
+        : rb<ra ? '<span class="badge ok">'+esc(s.improved)+'</span>'
+        : '<span class="badge dim">'+esc(s.unchanged)+'</span>';
+    }
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">'+esc(name)+'</h3>'+badge+'</div>'
+      +curtainHtml(a,b)
+      +'<div class="cmp-grid">'+compareCell(s.moveIn,a)+compareCell(s.moveOut,b)+'</div></section>';
+  });
+  html+='<button class="btn" style="width:100%;min-height:52px" onclick="go({name:\'deposit\',unitId:'+unitId+'})">'+esc(s.depositReport)+'</button>'
+    +'<div style="height:14px"></div>'+disputeCardHtml(unitId);
+  return html;
+}
+function compareCell(label,r){
+  var s=t();
+  if(!r) return '<div class="cmp-cell"><div class="cmp-head"><span class="cmp-chip">'+esc(label)+'</span></div><p class="dim small" style="margin:0">'+esc(s.noPhoto)+'</p></div>';
+  var photos=(r.photos||[]).map(function(p,idx){
+    return '<figure style="margin:0 0 8px"><img class="photo" src="'+esc(p.src)+'" alt="'+esc(p.caption||r.name)+'" onerror="photoFail(this)">'
+      +'<figcaption class="dim small" style="margin-top:5px">'+esc(p.caption||(r.name+" "+(idx+1)))
+      +(p.takenAt?' <span class="date-pill tnum">'+esc(p.takenAt)+'</span>':'')+'</figcaption></figure>';
+  }).join("");
+  return '<div class="cmp-cell"><div class="cmp-head"><span class="cmp-chip">'+esc(label)+'</span>'+condBadge(r.condition)+'</div>'
+    +(photos||'<div class="photo placeholder" style="margin:8px 0">'+esc(s.noPhoto)+'</div>')
+    +'<p class="small" style="margin:0">'+esc(r.memo||"")+'</p></div>';
+}
+function viewDeposit(unitId){
+  var s=t(), u=unitById(unitId);
+  var deds=state.deductions.filter(function(d){return d.unitId===unitId;});
+  var total=deds.reduce(function(n,d){return n+Number(d.amount||0);},0);
+  var dep=Number(u?u.deposit:0)||0;
+  var html='<div class="row" style="margin-bottom:14px"><button class="btn sub" onclick="go({name:\'unit\',unitId:'+unitId+'})">'+esc(s.back)+'</button></div>'
+    +'<h2>'+esc(s.depositReport)+' — '+esc(u?u.name:"")+'</h2>'
+    +integrityCardHtml(unitId)
+    +'<section class="card receipt"><div class="receipt-top"><span class="receipt-label">'+esc(s.receiptLabel)+'</span>'
+    +'<span class="receipt-sub tnum">'+esc(s.receiptDeduct)+' '+money(total)+'</span></div>'
+    +'<div class="receipt-row"><span>'+esc(s.deposit)+'</span><span class="tnum">'+money(dep)+'</span></div>';
+  deds.forEach(function(d){
+    html+='<div class="receipt-row"><span>'+esc(d.label)+' <button class="chip-btn" onclick="deleteDeduction('+d.id+')">✕</button></span>'
+      +'<span class="tnum" style="color:var(--bad)">− '+money(d.amount)+'</span></div>';
+  });
+  html+=(total>dep
+    ?'<div class="receipt-total over"><span>'+esc(s.receiptExtra)+'</span><strong class="tnum">'+money(total-dep)+'</strong></div></section>'
+    :'<div class="receipt-total"><span>'+esc(s.refund)+'</span><strong class="tnum">'+money(dep-total)+'</strong></div></section>')
+    +'<section class="card"><h3>'+esc(s.deductions)+'</h3>'
+    +field(s.dedLabel,'<input id="ded-label">')
+    +field(s.dedAmount+' (₩)','<input id="ded-amount" type="number" inputmode="numeric" min="0">')
+    +'<button class="btn sub" onclick="addDeduction('+unitId+')">'+esc(s.addDeduction)+'</button></section>'
+    +'<details class="tools no-print"><summary>🧮 '+esc(s.depTitle)+'</summary><div class="tool-body">'
+    +'<p class="dim small" style="margin:0 0 10px">'+esc(s.depNote)+'</p>'
+    +'<div class="grid cols2">'
+    +'<div class="field"><label>'+esc(s.depCategory)+'</label><select id="dep-cat" onchange="fillDepLife()">'
+    +DEPRECIATION_TABLE.map(function(c,i){ return '<option value="'+c.id+'"'+(i===0?' selected':'')+'>'+esc(depCategoryName(c))+'</option>'; }).join("")
+    +'</select></div>'
+    +'<div class="field" id="dep-custom-field" style="display:none"><label>'+esc(s.depCustomName)+'</label><input id="dep-custom-name" placeholder="'+esc(s.depCustomPh)+'"></div>'
+    +'<div class="field"><label>'+esc(s.depLife)+'</label><input id="dep-life" type="number" inputmode="decimal" min="1" value="'+DEPRECIATION_TABLE[0].years+'" oninput="renderDepResult()"></div>'
+    +'<div class="field"><label>'+esc(s.depCost)+'</label><input id="dep-cost" type="number" inputmode="numeric" min="0" placeholder="0" oninput="renderDepResult()"></div>'
+    +'<div class="field"><label>'+esc(s.depUsed)+'</label><input id="dep-used" type="number" inputmode="decimal" min="0" value="0" oninput="renderDepResult()"></div>'
+    +'</div>'
+    +'<p class="dim small" id="dep-example" style="margin:0 0 10px">'+esc(s.depExample)+'</p>'
+    +'<div class="dep-result" id="dep-result"><span class="dim small">'+esc(s.depFair)+'</span><strong class="tnum">'+money(0)+'</strong><div class="dim small dep-legal">'+esc(s.depLegal)+'</div></div>'
+    +'<button class="btn sub" style="width:100%" onclick="addDepreciationDeduction('+unitId+')">'+esc(s.depAdd)+'</button>'
+    +'</div></details>'
+    +'<details class="tools no-print"><summary>🔎 '+esc(s.docTitle)+'</summary><div class="tool-body">'
+    +'<p class="dim small" style="margin:0 0 10px">'+esc(s.docIntro)+'</p>'
+    +'<label class="btn sub file-btn" style="width:100%">'+esc(s.docPick)+'<input type="file" accept="application/pdf,image/jpeg,image/png" style="display:none" onchange="checkDocFile(this)"></label>'
+    +'<div class="doc-result" id="doc-result"></div>'
+    +'<p class="dim small" style="margin:8px 0 0">'+esc(s.photoNote)+'</p>'
+    +'<p class="dim small" style="margin:6px 0 0">'+esc(s.docNote)+'</p>'
+    +'</div></details>'
+    +'<button class="btn" style="width:100%;min-height:52px" onclick="downloadReport('+unitId+')">'+esc(s.downloadReport)+'</button>'
+    +'<div style="height:14px"></div>'+disputeCardHtml(unitId);
+  return html;
+}
+function addDeduction(unitId){
+  var label=val("ded-label"), raw=val("ded-amount"), amount=Number(raw);
+  if(!label) return;
+  if(raw===""||!isFinite(amount)||amount<0){ toast(t().negDeduction); return; }
+  if(amount===0) return;
+  state.deductions.push({id:nextId(),unitId:unitId,label:label,amount:amount});
+  saveDeductions(); render();
+}
+function deleteDeduction(id){
+  state.deductions=state.deductions.filter(function(d){return d.id!==id;});
+  saveDeductions(); render();
+}
+function downloadReport(unitId){
+  var s=t(), u=unitById(unitId);
+  var deds=state.deductions.filter(function(d){return d.unitId===unitId;});
+  var total=deds.reduce(function(n,d){return n+Number(d.amount||0);},0);
+  var rows=deds.map(function(d){return "<tr><td>"+esc(d.label)+"</td><td style='text-align:right'>− "+money(d.amount)+"</td></tr>";}).join("");
+  var unitInsps=state.inspections.filter(function(i){return i.unitId===unitId;});
+  var anySealBroken=unitInsps.some(function(x){ var xs=sealCheck(x); return xs.checked&&!xs.ok; });
+  var inspHtml=unitInsps.map(function(i){
+    var roomsHtml=roomsOf(i.id).map(function(r){
+      var photos=(r.photos||[]).map(function(p){
+        return "<figure><img src=\""+escAttr(p.src)+"\" alt=\""+escAttr(p.caption||r.name)+"\">"
+          +"<figcaption>"+esc(p.caption||r.name)+(p.takenAt?" · "+esc(p.takenAt):"")+" · "+esc(photoFlagLabels(p).join(" · "))
+          +(String(p.src||"").indexOf("data:image/svg+xml")===0?"":"<br><span class='dim'>"+esc(s.photoScanNote)+"</span>")
+          +"</figcaption></figure>";
+      }).join("");
+      return "<div class='room'><h3>"+esc(r.name)+" — "+esc(condLabel(r.condition))+"</h3>"
+        +(r.memo?"<p class='memo'>"+esc(s.memo)+": "+esc(r.memo)+"</p>":"")
+        +(photos?"<div class='photos'>"+photos+"</div>":"<p class='dim'>"+esc(s.noPhoto)+"</p>")
+        +"</div>";
+    }).join("");
+    var hist=historyOf(i).map(function(e){
+      return "<li>"+esc(histLabel(e.event))+" · "+esc(e.at)+(e.detail?" — "+esc(e.detail):"")+"</li>";
+    }).join("");
+    var stLabel=i.status==="signed"?s.signed:(i.status==="awaiting"?s.awaiting:s.draft);
+    var sc=sealCheck(i), broken=(sc.checked&&!sc.ok), savedFp=savedSealFp(i);
+    var sealBlock=i.status==="signed"
+      ?"<div class='seal"+(broken?" bad":"")+"'><div class='seal-in'><img class='seal-logo' src='"+BRAND_ICON+"' alt=''><div class='seal-top'>"+esc(broken?s.sealBrokenTop:s.sealTop)+"</div><div class='seal-title'>"+(broken?esc(s.sealBrokenTitle):esc(s.sealTitle))+"</div><div class='seal-fp'>"+esc(s.sealFp)+": <b>"+esc(savedFp)+"</b></div><div class='seal-at'>"+esc(i.signedAt||"")+"</div><div class='seal-ref'>"+esc(s.sealRefLabel)+"</div></div></div>"
+        +(broken?"<p class='warn'><strong>"+esc(s.sealBrokenTitle)+" — "+esc(s.sealBrokenShort)+"</strong></p>":"")
+      :"";
+    return "<section class='insp'><h2>"+esc(i.type==="move_in"?s.moveIn:s.moveOut)+" · "+esc(i.date)+" · "+esc(stLabel)+"</h2>"
+      +(broken?"<p class='warn'><strong>"+esc(s.sealBrokenTitle)+"</strong></p>":"")
+      +"<p>"+esc(s.inspector)+": "+esc(i.inspector||"")+"</p>"
+      +"<table class='meters'><tr><th></th><th>"+esc(s.electric)+"</th><th>"+esc(s.water)+"</th><th>"+esc(s.gas)+"</th></tr>"
+      +"<tr><td>"+esc(s.reportMeters)+"</td><td>"+esc(i.electric||s.noValue)+"</td><td>"+esc(i.water||s.noValue)+"</td><td>"+esc(i.gas||s.noValue)+"</td></tr></table>"
+      +(i.notes?"<p>"+esc(s.notes)+": "+esc(i.notes)+"</p>":"")
+      +(i.requestedAt?"<p>"+esc(s.requestedAt)+": "+esc(i.requestedAt)+"</p>":"")
+      +(i.signedBy?"<p><strong>"+esc(s.signedBy)+": "+esc(i.signedBy)+" · "+esc(i.signedAt)+"</strong></p>":"")
+      +sealBlock
+      +(i.objection?"<p>"+esc(s.objection)+": "+esc(i.objection)+"</p>":"")
+      +(i.sig?"<p><img class='sig' src=\""+escAttr(i.sig)+"\" alt='signature'></p><p class='dim'>"+esc(s.sigPreviewBadge)+"</p>":"")
+      +(i.hash?"<p><strong>"+esc(s.reportHash)+" (SHA-256):</strong> <code>"+esc(i.hash)+"</code></p>":"")
+      +(sc.checked?"<p><strong>"+esc(sc.ok?s.sealVerified:s.chkSealBroken(1))+"</strong></p>":"")
+      +"<h3>"+esc(s.rooms)+"</h3>"+roomsHtml
+      +(hist?"<h3>"+esc(s.reportHistory)+"</h3><ol>"+hist+"</ol>":"")
+      +"</section>";
+  }).join("");
+  var doc="<!doctype html><html lang='"+state.lang+"'><head><meta charset='utf-8'>"
+    +"<title>"+esc(s.brand)+" — "+esc(u?u.name:"")+"</title>"
+    +"<style>body{font-family:sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#16232e;line-height:1.5}"
+    +"table{width:100%;border-collapse:collapse}td,th{padding:6px 4px;border-bottom:1px solid #e2e9f0;text-align:left}"
+    +"h2{margin:28px 0 8px;font-size:19px}h3{margin:14px 0 6px;font-size:15px}"
+    +".insp{border-top:2px solid #1b3a5c;padding-top:6px;margin-top:18px}"
+    +".room{margin:10px 0;page-break-inside:avoid}"
+    +".photos{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}"
+    +".photos figure{margin:0;width:calc(50% - 5px);page-break-inside:avoid}"
+    +".photos img{width:100%;height:auto;max-height:220px;object-fit:cover;border:1px solid #ddd;border-radius:6px}"
+    +".photos figcaption{font-size:12px;color:#5b6b7a}"
+    +".sig{height:64px;background:#fff;border:1px solid #ddd;border-radius:6px}"
+    +".memo{font-size:13px}code{word-break:break-all;font-size:12px}.dim{color:#5b6b7a;font-size:13px}"
+    +".seal-logo{width:24px;height:24px;border-radius:6px;display:block;margin:0 auto 2px}"
+    +"h1 .rlogo{width:34px;height:34px;border-radius:9px;vertical-align:middle;margin-right:8px}"
+    +".seal{display:inline-block;margin:8px 0;padding:3px;border:2px solid #0b6b48;border-radius:12px;background:#edf8f2}"
+    +".seal.bad{border-color:#b9382a;background:#fbe9e7}"
+    +".seal.bad .seal-in{border-color:#b9382a}"
+    +".seal.bad .seal-top,.seal.bad .seal-title{color:#b9382a}"
+    +".seal-in{padding:8px 14px;border:1px dashed #0b6b48;border-radius:8px;text-align:center}"
+    +".seal-top{font-size:10px;font-weight:800;letter-spacing:.14em;color:#0b6b48}"
+    +".seal-title{font-size:15px;font-weight:800;color:#0b6b48}"
+    +".seal-fp{font-size:12px;color:#14212c}.seal-at{font-size:11px;color:#556676}"
+    +".seal-ref{font-size:10px;color:#556676}"
+    +".warn{color:#b9382a}"
+    +".total td{border-top:2px solid #0b6b48;border-bottom:0;font-size:15px;padding-top:10px}"
+    +"@media print{body{margin:0;padding:0}.photos figure{width:46%}.insp:first-of-type{page-break-before:avoid}}"
+    +"</style></head><body>"
+    +"<h1><img class='rlogo' src='"+BRAND_ICON+"' alt=''>"+esc(s.brand)+" · "+esc(u?u.name:"")+"</h1><p>"+esc(u?u.address:"")+" · "+esc(s.tenant)+": "+esc(u?u.tenant:"")+"</p>"
+    +(anySealBroken?"<p class='warn' style='font-size:15px'><strong>"+esc(s.sealBrokenTitle)+" — "+esc(s.sealBrokenShort)+"</strong></p>":"")
+    +inspHtml
+    +"<h2>"+esc(s.depositReport)+"</h2><table><tr><td>"+esc(s.deposit)+"</td><td style='text-align:right'>"+money(u?u.deposit:0)+"</td></tr>"
+    +rows+((u?Number(u.deposit||0):0)-total<0
+      ?"<tr class='total'><td><strong>"+esc(s.receiptExtra)+"</strong></td><td style='text-align:right'><strong>"+money(total-(u?Number(u.deposit||0):0))+"</strong></td></tr></table>"
+      :"<tr class='total'><td><strong>"+esc(s.refund)+"</strong></td><td style='text-align:right'><strong>"+money((u?u.deposit:0)-total)+"</strong></td></tr></table>")
+    +"<p class='dim'>"+esc(s.sealLegal)+"</p>"
+    +"<p class='dim'>"+fullStamp()+" · "+esc(s.brandFull)+"</p></body></html>";
+  downloadBlob(doc,"homeseal-report-"+unitId+".html");
+  toast(s.reportSaved);
+}
+function viewRepairs(){
+  var s=t();
+  var html='<h2>'+esc(s.repairTitle)+'</h2>';
+  state.repairs.slice().reverse().forEach(function(r){
+    var u=unitById(r.unitId);
+    html+='<section class="card"><div class="row" style="justify-content:space-between"><div style="min-width:0;flex:1;overflow-wrap:anywhere"><strong>'+esc(r.title)+'</strong>'
+      +'<div class="dim small">'+esc(u?u.name:"")+' · '+esc(r.date)+'</div></div>'
+      +(r.status==="done"?'<span class="badge ok">'+esc(s.doneBadge)+'</span>'
+        :'<span class="badge warn">'+esc(s.open2)+'</span>')+'</div>'
+      +(r.status!=="done"?'<button class="btn sub" style="margin-top:10px" onclick="finishRepair('+r.id+')">'+esc(s.done)+'</button>':'')
+      +'</section>';
+  });
+  var opts=state.units.map(function(u){return opt(String(u.id),u.name,"");}).join("");
+  html+='<section class="card"><h3>'+esc(s.addRepair)+'</h3>'
+    +field(s.units,'<select id="rep-unit">'+opts+'</select>')
+    +field(s.repairTitle,'<input id="rep-title" placeholder="'+esc(s.repairPh)+'">')
+    +'<button class="btn" onclick="addRepair()">'+esc(s.addRepair)+'</button></section>';
+  return html;
+}
+function addRepair(){
+  var title=val("rep-title"); if(!title) return;
+  state.repairs.push({id:nextId(),unitId:Number(val("rep-unit")),title:title,status:"open",
+    date:new Date().toISOString().slice(0,10)});
+  saveRepairs(); render();
+}
+function finishRepair(id){
+  var r=state.repairs.filter(function(x){return x.id===id;})[0];
+  if(r){ r.status="done"; saveRepairs(); render(); }
+}
+function viewPlans(){
+  var s=t();
+  var html='<div class="plans-head"><h2>'+esc(s.plansTitle)+'</h2><p class="dim">'+esc(s.samplePay)+'</p></div><div class="plans-grid">';
+  PLANS.forEach(function(p){
+    var cur=(p.id===state.plan), rec=(p.id==="pro"&&!cur);
+    var badge=cur?'<span class="badge info">'+esc(s.current)+'</span>':(rec?'<span class="badge rec">'+esc(s.recommended)+'</span>':'');
+    html+='<section class="plan-card'+(cur?' current':'')+(rec?' rec':'')+'">'
+      +'<div class="plan-top"><h3 class="plan-name">'+esc(state.lang==="ko"?p.nameKo:p.nameEn)+'</h3>'+badge+'</div>'
+      +'<p class="plan-price tnum"><span class="plan-amount">'+esc(planPriceText(p))+'</span>'
+      +(p.price?'<span class="plan-per">'+esc(s.perMonth)+'</span>':'')+'</p>'
+      +'<p class="plan-limit dim">'+esc(s.unitsLimit(p.limit))+'</p>'
+      +'<p class="plan-video'+(p.price?'':' dim')+'">'+esc(p.price?s.planVideoPaid:s.planVideoFree)+'</p>'
+      +(cur?'':(p.price>0
+        ?'<button class="btn plan-cta" type="button" disabled aria-disabled="true">'+esc(s.planComingSoon)+'</button>'
+        :'<button class="btn plan-cta" onclick="choosePlan(\''+p.id+'\')">'+esc(s.choose)+'</button>'))
+      +'</section>';
+  });
+  return html+'</div>'
+    +(state.currency==="KRW"?'<p class="dim small" style="margin-top:10px">'+esc(s.planFxNote)+'</p>':'');
+}
+function choosePlan(id){
+  var s=t(), target=null;
+  PLANS.forEach(function(p){ if(p.id===id) target=p; });
+  if(!target) return;
+  /* v2.7 — 인앱결제 연동 전: 유료 요금제는 토스트만 띄우고 state.plan을 절대 바꾸지 않는다 */
+  if(target.price>0){ toast(s.planComingSoonToast); return; }
+  var cur=state.units.length;
+  if(target.limit<cur){ toast(s.planDowngrade(state.lang==="ko"?target.nameKo:target.nameEn,cur,target.limit)); return; }
+  state.plan=id; saveSettings(); toast(s.samplePay); go({name:"home"});
+}
+
+/* ---------- 10) 데이터·백업 (하단 '데이터·백업' 접힘 영역) ---------- */
+function footerHtml(){
+  var s=t();
+  return '<footer class="foot no-print">'
+    +'<p class="dim small" style="margin:0 0 6px">💾 '+esc(s.localNote)+'</p>'
+    +'<details class="more"><summary>'+esc(s.dataTitle)+'</summary>'
+    +'<div class="row" style="margin-top:10px">'
+    +'<button class="btn sub" onclick="exportBackup()">'+esc(s.exportBackup)+'</button>'
+    +'<label class="btn sub file-btn">'+esc(s.importBackup)
+    +'<input type="file" accept="application/json,.json" style="display:none" onchange="importBackup(this)"></label>'
+    +'<button class="btn danger" onclick="askReset()">'+esc(s.resetData)+'</button>'
+    +'<button class="btn sub" onclick="askStartEmpty()">'+esc(s.startEmpty)+'</button>'
+    +'</div>'
+    +'<p class="dim small" style="margin:10px 0 0;line-height:1.45">'+esc(s.backupWarn)+'</p>'
+    +'</details>'
+    +'<p class="dim small" style="margin:10px 0 0"><a href="./privacy-policy.html" target="_blank" rel="noopener">'+esc(s.privacyLink)+'</a></p>'
+    +'<p class="dim small" style="margin:6px 0 0">'+esc(s.brandFull)+' · '+esc(s.tagline)+'</p></footer>';
+}
+function exportBackup(){
+  /* app:"LeaseProof" — 백업 파일 형식 식별자(기존 백업 호환용, 표시 문자열 아님). v2.5부터 "HomeSeal"도 허용 */
+  var pack={app:"LeaseProof",version:1,exportedAt:new Date().toISOString(),
+    settings:{lang:state.lang,currency:state.currency,plan:state.plan},
+    units:state.units,inspections:state.inspections,rooms:state.rooms,
+    deductions:state.deductions,repairs:state.repairs,uid:uid};
+  downloadBlob(JSON.stringify(pack),"homeseal-backup-"+new Date().toISOString().slice(0,10)+".json","application/json;charset=utf-8");
+  toast(t().exported);
+}
+var pendingImport=null;
+/* ---------- 10-1) 백업 검증: id·상태값·배열 타입 엄격 검사 (onclick 삽입 XSS 차단) ---------- */
+var LP_UNIT_STATUS=["vacant","occupied","moving_out"];
+var LP_INSP_STATUS=["draft","awaiting","signed"];
+var LP_INSP_TYPE=["move_in","move_out"];
+var LP_ROOM_COND=["good","fair","damaged","needs_repair"];
+var LP_REPAIR_STATUS=["open","done"];
+var LP_PHOTO_FLAGS=["genuine","edited","exifdiff","mismatch","suspect","nometa","unsupported"];
+function isPosIntId(v){ return typeof v==="number" && isFinite(v) && Math.floor(v)===v && v>0; }
+function inEnum(v,arr){ return arr.indexOf(v)>=0; }
+function cleanStr(v,max){ return String(v==null?"":v).slice(0,max||2000); }
+function sanitizeBackup(pack){
+  if(!pack || typeof pack!=="object" || Array.isArray(pack) || (pack.app!=="LeaseProof" && pack.app!=="HomeSeal")) return null;
+  if(!Array.isArray(pack.units)||!Array.isArray(pack.inspections)||!Array.isArray(pack.rooms)) return null;
+  if(pack.deductions!=null && !Array.isArray(pack.deductions)) return null;
+  if(pack.repairs!=null && !Array.isArray(pack.repairs)) return null;
+  var unitIds={}, inspIds={}, roomIds={}, dedIds={}, repairIds={}, k;
+  var units=[];
+  for(k=0;k<pack.units.length;k++){
+    var u=pack.units[k];
+    if(!u || typeof u!=="object" || Array.isArray(u) || !isPosIntId(u.id) || unitIds[u.id]) return null;
+    if(!inEnum(u.status,LP_UNIT_STATUS)) return null;
+    unitIds[u.id]=true;
+    units.push({id:u.id,name:cleanStr(u.name,200),address:cleanStr(u.address,300),tenant:cleanStr(u.tenant,120),
+      status:u.status,deposit:Math.max(0,Number(u.deposit)||0),rent:Math.max(0,Number(u.rent)||0),leaseEnd:cleanStr(u.leaseEnd,20)});
+  }
+  var inspections=[];
+  for(k=0;k<pack.inspections.length;k++){
+    var i=pack.inspections[k];
+    if(!i || typeof i!=="object" || Array.isArray(i) || !isPosIntId(i.id) || inspIds[i.id]) return null;
+    if(!isPosIntId(i.unitId) || !unitIds[i.unitId]) return null;
+    if(!inEnum(i.type,LP_INSP_TYPE) || !inEnum(i.status,LP_INSP_STATUS)) return null;
+    if(i.history!=null && !Array.isArray(i.history)) return null;
+    inspIds[i.id]=true;
+    var sig=(typeof i.sig==="string" && (i.sig==="" || i.sig.indexOf("data:image/")===0)) ? i.sig : "";
+    var hist=[], rawH=Array.isArray(i.history)?i.history:[], h;
+    for(h=0;h<rawH.length;h++){
+      var e=rawH[h];
+      if(!e || typeof e!=="object" || typeof e.event!=="string") continue;
+      hist.push({event:cleanStr(e.event,40),at:cleanStr(e.at,40),detail:cleanStr(e.detail,500)});
+    }
+    inspections.push({id:i.id,unitId:i.unitId,type:i.type,status:i.status,date:cleanStr(i.date,20),inspector:cleanStr(i.inspector,120),
+      electric:cleanStr(i.electric,40),water:cleanStr(i.water,40),gas:cleanStr(i.gas,40),notes:cleanStr(i.notes,2000),
+      signedBy:cleanStr(i.signedBy,120),signedAt:cleanStr(i.signedAt,40),requestedAt:cleanStr(i.requestedAt,40),
+      hash:(typeof i.hash==="string" && /^[0-9a-f]{64}$/i.test(i.hash))?i.hash.toLowerCase():"",
+      sealFp:(typeof i.sealFp==="string" && /^[0-9A-F]{8}$/i.test(i.sealFp))?i.sealFp.toUpperCase():"",
+      objection:cleanStr(i.objection,2000),sig:sig,history:hist});
+  }
+  var rooms=[];
+  for(k=0;k<pack.rooms.length;k++){
+    var r=pack.rooms[k];
+    if(!r || typeof r!=="object" || Array.isArray(r) || !isPosIntId(r.id) || roomIds[r.id]) return null;
+    if(!isPosIntId(r.inspId) || !inspIds[r.inspId]) return null;
+    if(!inEnum(r.condition,LP_ROOM_COND)) return null;
+    if(r.photos!=null && !Array.isArray(r.photos)) return null;
+    roomIds[r.id]=true;
+    var photos=[];
+    (Array.isArray(r.photos)?r.photos:[]).forEach(function(p){
+      if(!p || typeof p!=="object" || Array.isArray(p)) return;
+      var src=String(p.src||"");
+      if(src.indexOf("data:image/")!==0) return;
+      var meta=null;
+      if(p.meta && typeof p.meta==="object"){
+        var fl=Array.isArray(p.meta.flags)?p.meta.flags.filter(function(f){return LP_PHOTO_FLAGS.indexOf(f)>=0;}):[];
+        meta={flags:fl,date:cleanStr(p.meta.date,20),make:cleanStr(p.meta.make,80),model:cleanStr(p.meta.model,80)};
+      }
+      photos.push({src:src,caption:cleanStr(p.caption,200),takenAt:cleanStr(p.takenAt,20),meta:meta});
+    });
+    rooms.push({id:r.id,inspId:r.inspId,name:cleanStr(r.name,120),condition:r.condition,memo:cleanStr(r.memo,2000),photos:photos});
+  }
+  var deductions=[], rawD=pack.deductions||[];
+  for(k=0;k<rawD.length;k++){
+    var d=rawD[k];
+    if(!d || typeof d!=="object" || Array.isArray(d) || !isPosIntId(d.id) || !isPosIntId(d.unitId) || !unitIds[d.unitId]) return null;
+    if(dedIds[d.id]) return null;
+    dedIds[d.id]=true;
+    var dd=null;
+    if(d.dep && typeof d.dep==="object") dd={cost:Number(d.dep.cost)||0,used:Number(d.dep.used)||0,life:Number(d.dep.life)||0};
+    deductions.push({id:d.id,unitId:d.unitId,label:cleanStr(d.label,200),amount:Math.max(0,Number(d.amount)||0),dep:dd});
+  }
+  var repairs=[], rawR=pack.repairs||[];
+  for(k=0;k<rawR.length;k++){
+    var rp=rawR[k];
+    if(!rp || typeof rp!=="object" || Array.isArray(rp) || !isPosIntId(rp.id) || !isPosIntId(rp.unitId) || !unitIds[rp.unitId]) return null;
+    if(repairIds[rp.id]) return null;
+    repairIds[rp.id]=true;
+    if(!inEnum(rp.status,LP_REPAIR_STATUS)) return null;
+    repairs.push({id:rp.id,unitId:rp.unitId,title:cleanStr(rp.title,200),status:rp.status,date:cleanStr(rp.date,20)});
+  }
+  var st=(pack.settings && typeof pack.settings==="object" && !Array.isArray(pack.settings))?pack.settings:{};
+  /* v2.7 — 인앱결제 연동 전에는 백업 파일의 요금제 값과 무관하게 무료로 복원 */
+  return {settings:{lang:(st.lang==="en"?"en":"ko"),currency:(st.currency==="USD"?"USD":"KRW"),plan:"free"},
+    units:units,inspections:inspections,rooms:rooms,deductions:deductions,repairs:repairs,uid:isPosIntId(pack.uid)?pack.uid:0};
+}
+function importBackup(input){
+  if(!input.files||!input.files[0]) return;
+  var reader=new FileReader();
+  reader.onload=function(){
+    try{
+      var pack=sanitizeBackup(JSON.parse(reader.result));
+      if(!pack) throw new Error("bad");
+      pendingImport=pack;
+      showModal('<h2>'+esc(t().importBackup)+'</h2><p>'+esc(t().importConfirm)+'</p><div class="row">'
+        +'<button class="btn" style="flex:1" onclick="confirmImport()">'+esc(t().confirm)+'</button>'
+        +'<button class="btn sub" onclick="pendingImport=null;closeModal()">'+esc(t().cancel)+'</button></div>');
+    }catch(e){ pendingImport=null; toast(t().importBad); }
+    input.value="";
+  };
+  reader.onerror=function(){ pendingImport=null; toast(t().importBad); input.value=""; };
+  reader.readAsText(input.files[0]);
+}
+function confirmImport(){
+  if(!pendingImport) return;
+  var p=pendingImport; pendingImport=null;
+  clearAllLp();
+  var ok=true, st=p.settings||{};
+  var plan="free"; /* v2.7 — 인앱결제 연동 전에는 불러온 백업의 유료 요금제도 무료로 잠금 */
+  ok=lsSet(KEYS.settings,{lang:(st.lang==="en"?"en":"ko"),currency:(st.currency==="USD"?"USD":"KRW"),plan:plan})&&ok;
+  ok=lsSet(KEYS.units,p.units||[])&&ok;
+  ok=lsSet(KEYS.inspections,p.inspections||[])&&ok;
+  var rooms=(p.rooms||[]).map(function(r){
+    var c=stripPhotos(r);
+    var ph=Array.isArray(r.photos)?r.photos:[];
+    if(!lsSet(photoKey(c.id),ph)) ok=false;
+    return c;
+  });
+  ok=lsSet(KEYS.rooms,rooms)&&ok;
+  ok=lsSet(KEYS.deductions,p.deductions||[])&&ok;
+  ok=lsSet(KEYS.repairs,p.repairs||[])&&ok;
+  if(p.uid) lsSet(KEYS.uid,Number(p.uid)||0);
+  state=loadState();
+  uid=computeUid(state);
+  document.documentElement.lang=state.lang;
+  closeModal(); go({name:"home"});
+  if(ok) toast(t().importDone);
+}
+function askReset(){
+  var s=t();
+  showModal('<h2>'+esc(s.resetData)+'</h2><p>'+esc(s.resetConfirm)+'</p><div class="row">'
+    +'<button class="btn danger" style="flex:1" onclick="doReset()">'+esc(s.resetData)+'</button>'
+    +'<button class="btn sub" onclick="closeModal()">'+esc(s.cancel)+'</button></div>');
+}
+function askStartEmpty(){
+  var s=t();
+  showModal('<h2>'+esc(s.startEmpty)+'</h2><p>'+esc(s.startEmptyConfirm)+'</p><div class="row modal-actions">'
+    +'<button class="btn danger" onclick="doStartEmpty()">'+esc(s.startEmpty)+'</button>'
+    +'<button class="btn sub" onclick="closeModal()">'+esc(s.cancel)+'</button></div>');
+}
+function doStartEmpty(){
+  var keep={lang:state.lang,currency:state.currency,plan:state.plan};
+  clearAllLp();
+  lsSet(KEYS.settings,keep);
+  lsSet(KEYS.units,[]); lsSet(KEYS.inspections,[]); lsSet(KEYS.rooms,[]);
+  lsSet(KEYS.deductions,[]); lsSet(KEYS.repairs,[]); lsSet(KEYS.uid,100);
+  state=loadState();
+  uid=computeUid(state);
+  document.documentElement.lang=state.lang;
+  closeModal(); go({name:"home"});
+  toast(t().startEmptyDone);
+}
+function doReset(){
+  clearAllLp();
+  state=sampleState();
+  lsSet(KEYS.inspections,state.inspections);
+  uid=computeUid(state);
+  document.documentElement.lang=state.lang;
+  closeModal(); go({name:"home"});
+  toast(t().resetDone);
+}
+
+/* ---------- 시작: 저장값 불러오기(없으면 예시), 덮어쓰기 없음 ---------- */
+state=loadState();
+uid=computeUid(state);
+document.documentElement.lang=state.lang;
+render();
+</script>
+<script>
+/* PWA 서비스워커 등록 — https(GitHub Pages)·localhost에서만 시도하고 file://·앱 미리보기·샌드박스에서는 조용히 건너뜁니다. */
+(function(){
+  try{
+    if(typeof navigator!=="undefined" && "serviceWorker" in navigator &&
+       typeof location!=="undefined" && (location.protocol==="https:" || location.hostname==="localhost" || location.hostname==="127.0.0.1")){
+      window.addEventListener("load", function(){
+        try{ navigator.serviceWorker.register("./sw.js").catch(function(){}); }catch(e){}
+      });
+    }
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
