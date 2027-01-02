@@ -36,7 +36,7 @@
   [v2.7]
     - 푸터에 개인정보처리방침 링크(./privacy-policy.html · target="_blank" rel="noopener") 추가.
       (PWA 배포 시 같은 폴더의 privacy-policy.html = 공개 URL https://jlabstudio.github.io/homeseal/privacy-policy.html)
-    - 인앱결제 연동 전까지 유료 요금제(스타터·프로·팀) 잠금 — 버튼 "정식 출시 예정"(EN: Coming soon, disabled),
+    - 인앱결제 연동 전까지 유료 요금제(라이트·플러스·비즈니스) 잠금 — 버튼 "정식 출시 예정"(EN: Coming soon, disabled),
       choosePlan·loadState·importBackup에서 유료 plan 차단(무료 3호실 한도 유지).
     - 잠금 배너 과장 표현 완화: "서명 완료되어 잠겼어요. 서명 후 변경이 감지되는 기록입니다." (EN 동일 취지).
     - EN 선택 시 $ USD, 한국어 선택 시 ₩ 원 자동 전환(이후 수동 통화 토글은 자유).
@@ -59,7 +59,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" content="#1D4ED8" />
-<meta name="description" content="입주·퇴거 사진에 서명과 봉인 지문을 남겨 보증금 분쟁을 막는 증거 기록 앱. 사진과 기록은 이 기기에만 저장됩니다." />
+<meta name="description" content="입주·퇴거 사진에 서명과 봉인 지문을 남겨 입주·퇴거 상태를 기록·정리하는 증거 기록 앱. 사진과 기록은 이 기기에만 저장됩니다." />
 <link rel="manifest" href="manifest.json" />
 <link rel="apple-touch-icon" href="icons/icon-192.png" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -598,9 +598,9 @@ var STRINGS = {
 /* ---------- 2) 요금제 (가격·제한은 여기서 수정) ---------- */
 var PLANS = [
   {id:"free",   nameKo:"무료",     nameEn:"Free",     price:0,  krw:0,     limit:3},
-  {id:"starter",nameKo:"스타터",   nameEn:"Starter",  price:19, krw:25900, limit:25},
-  {id:"pro",    nameKo:"프로",     nameEn:"Pro",      price:49, krw:65900, limit:100},
-  {id:"team",   nameKo:"팀",       nameEn:"Team",     price:99, krw:129900, limit:Infinity}
+  {id:"starter",nameKo:"라이트",   nameEn:"Lite",     price:19, krw:25900, limit:25},
+  {id:"pro",    nameKo:"플러스",   nameEn:"Plus",     price:49, krw:65900, limit:100},
+  {id:"team",   nameKo:"비즈니스", nameEn:"Business", price:99, krw:129900, limit:Infinity}
 ];
 var KRW_PER_USD=1350; /* money()·요금제 표시에 함께 쓰는 기준 환율 */
 

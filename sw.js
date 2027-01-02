@@ -1,11 +1,11 @@
-/* 홈실 (HomeSeal) Service Worker — 오프라인 캐시 (homeseal-v2.9-1)
+/* 홈실 (HomeSeal) Service Worker — 오프라인 캐시 (homeseal-v2.9-2)
  * - 같은 출처(GitHub Pages)의 GET 요청만 처리한다.
  * - 캐시에 있으면 바로 보여 주고(cache-first), 뒤에서 최신 버전으로 조용히 갱신한다(stale-while-revalidate).
  * - 처음 방문한 적이 없는 파일은 네트워크에서 받아 캐시에 보관한다.
  * - 오프라인이면 캐시로 열리고, 페이지 이동 요청은 ./index.html로 대체한다.
  * - 앱은 외부 요청이 0개(아이콘·예시 사진까지 모두 인라인)라 오프라인에서도 그대로 동작한다.
  */
-const CACHE_NAME = "homeseal-v2.9-1";
+const CACHE_NAME = "homeseal-v2.9-2";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
